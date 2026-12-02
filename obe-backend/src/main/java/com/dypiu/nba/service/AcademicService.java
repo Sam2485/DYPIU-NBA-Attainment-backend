@@ -2505,17 +2505,32 @@ public class AcademicService {
                 }
             } else if (scope.isHod()) {
                 if (targetDepartmentId == null) {
+                    java.util.Set<String> hodDeptIds = new java.util.LinkedHashSet<>();
                     if (scope.hasDepartmentScope()) {
-                        targetDepartmentId = scope.getDepartmentId();
-                    } else if (scope.getEmail() != null && !scope.getEmail().isBlank()) {
+                        hodDeptIds.add(scope.getDepartmentId());
+                    }
+                    if (scope.getEmail() != null && !scope.getEmail().isBlank()) {
                         List<Department> hodDepts = departmentRepository.findByHodEmailIgnoreCase(scope.getEmail().trim());
-                        if (hodDepts != null && !hodDepts.isEmpty()) {
-                            List<String> deptIds = hodDepts.stream().map(Department::getId).toList();
-                            List<ProgrammeBatch> batches = programmeBatchRepository.findBatchesFilteredByDepartmentIds(
-                                    targetMasterProgrammeId, deptIds, targetCoordinatorEmail, effectiveStatus);
-                            enrichBatchMetadata(batches);
-                            return batches;
+                        if (hodDepts != null) {
+                            hodDepts.stream().map(Department::getId).filter(Objects::nonNull).forEach(hodDeptIds::add);
                         }
+                    }
+                    if (userOrganizationalAssignmentRepository != null && scope.getUserId() != null) {
+                        List<com.dypiu.nba.entity.UserOrganizationalAssignment> assignments =
+                                userOrganizationalAssignmentRepository.findByUserIdAndIsActiveTrue(scope.getUserId());
+                        if (assignments != null) {
+                            assignments.stream()
+                                    .filter(a -> a.getRole() != null && "HOD".equalsIgnoreCase(a.getRole().trim())
+                                            && a.getDepartmentId() != null && !a.getDepartmentId().isBlank())
+                                    .map(com.dypiu.nba.entity.UserOrganizationalAssignment::getDepartmentId)
+                                    .forEach(hodDeptIds::add);
+                        }
+                    }
+                    if (!hodDeptIds.isEmpty()) {
+                        List<ProgrammeBatch> batches = programmeBatchRepository.findBatchesFilteredByDepartmentIds(
+                                targetMasterProgrammeId, hodDeptIds, targetCoordinatorEmail, effectiveStatus);
+                        enrichBatchMetadata(batches);
+                        return batches;
                     }
                 }
             } else if (scope.isDirector() || scope.isSchoolProgrammeCoordinator()) {

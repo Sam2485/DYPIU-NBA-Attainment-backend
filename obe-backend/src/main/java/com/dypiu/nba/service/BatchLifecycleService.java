@@ -132,6 +132,7 @@ public class BatchLifecycleService {
     }
 
     @Transactional
+    @org.springframework.cache.annotation.CacheEvict(value = com.dypiu.nba.config.CacheConfig.CACHE_PROGRAMME_BATCHES, allEntries = true)
     public ProgrammeBatch reopenGraduatedBatch(String programmeBatchId, ZonedDateTime editingUntil, String reason) {
         ProgrammeBatch batch = programmeBatchRepository.findById(programmeBatchId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Batch not found: " + programmeBatchId));
@@ -172,6 +173,7 @@ public class BatchLifecycleService {
     }
 
     @Transactional
+    @org.springframework.cache.annotation.CacheEvict(value = com.dypiu.nba.config.CacheConfig.CACHE_PROGRAMME_BATCHES, allEntries = true)
     public ProgrammeBatch closeReopeningWindow(String programmeBatchId, String reason) {
         ProgrammeBatch batch = programmeBatchRepository.findById(programmeBatchId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Batch not found: " + programmeBatchId));
@@ -210,6 +212,7 @@ public class BatchLifecycleService {
     }
 
     @Transactional
+    @org.springframework.cache.annotation.CacheEvict(value = com.dypiu.nba.config.CacheConfig.CACHE_PROGRAMME_BATCHES, allEntries = true)
     public ProgrammeBatch changeBatchStatus(String programmeBatchId, String newStatus, String reason) {
         ProgrammeBatch batch = programmeBatchRepository.findById(programmeBatchId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Batch not found: " + programmeBatchId));

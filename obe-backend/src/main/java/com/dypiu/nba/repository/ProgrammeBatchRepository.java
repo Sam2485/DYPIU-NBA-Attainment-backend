@@ -70,6 +70,7 @@ public interface ProgrammeBatchRepository extends JpaRepository<ProgrammeBatch, 
                OR (cast(:status as String) = 'ALL')
                OR (b.status IS NOT NULL AND UPPER(b.status) = UPPER(cast(:status as String)))
               )
+          AND (cast(:masterProgrammeId as String) IS NULL OR b.masterProgrammeId = cast(:masterProgrammeId as String))
           AND (mp.departmentId IN :departmentIds)
           AND (cast(:coordinatorEmail as String) IS NULL 
                OR (b.coordinatorEmail IS NOT NULL AND LOWER(TRIM(b.coordinatorEmail)) = LOWER(TRIM(cast(:coordinatorEmail as String))))
