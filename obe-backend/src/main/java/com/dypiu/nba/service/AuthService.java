@@ -464,6 +464,9 @@ public class AuthService {
         }
 
         String activeRole = resolveActiveRole(user);
+        String activeSchoolId = resolveRequestScopeAttribute("ACTIVE_SCHOOL_OVERRIDE", user.getSchoolId());
+        String activeDeptId = resolveRequestScopeAttribute("ACTIVE_DEPT_OVERRIDE", user.getDepartmentId());
+        String activeProgId = resolveRequestScopeAttribute("ACTIVE_PROG_OVERRIDE", user.getMasterProgrammeId());
 
         List<String> rawRoles = user.getExplicitAssignedRoles();
         Set<String> explicitRoles = rawRoles.stream()
@@ -472,42 +475,41 @@ public class AuthService {
 
         boolean hasExplicitRoles = !explicitRoles.isEmpty();
 
-        boolean isIqacEligible = hasExplicitRoles 
-                ? explicitRoles.contains("IQAC")
-                : (user.getRole() == UserRole.IQAC);
+        boolean isIqacEligible = user.getRole() == UserRole.IQAC
+                || (hasExplicitRoles && explicitRoles.contains("IQAC"));
 
-        boolean isTrusteeEligible = hasExplicitRoles
-                ? (explicitRoles.contains("TRUSTEE") || explicitRoles.contains("TRUSTY"))
-                : (user.getRole() == UserRole.TRUSTEE);
+        boolean isTrusteeEligible = user.getRole() == UserRole.TRUSTEE
+                || (hasExplicitRoles && (explicitRoles.contains("TRUSTEE") || explicitRoles.contains("TRUSTY")));
 
-        boolean isSpcEligible = hasExplicitRoles
-                ? (explicitRoles.contains("SCHOOL_PROGRAMME_COORDINATOR") || explicitRoles.contains("SCHOOL_COORDINATOR"))
-                : (user.getRole() == UserRole.SCHOOL_PROGRAMME_COORDINATOR);
+        boolean isSpcEligible = user.getRole() == UserRole.SCHOOL_PROGRAMME_COORDINATOR
+                || (hasExplicitRoles && (explicitRoles.contains("SCHOOL_PROGRAMME_COORDINATOR") || explicitRoles.contains("SCHOOL_COORDINATOR")));
 
         // Check contextual DB matches if not explicitly restricted
         List<com.dypiu.nba.entity.School> allSchools = schoolRepository.findAll();
-        com.dypiu.nba.entity.School matchedSchool = allSchools.stream()
-                .filter(s -> (user.getSchoolId() != null && user.getSchoolId().equalsIgnoreCase(s.getId()))
-                        || (s.getDirectorId() != null && Objects.equals(s.getDirectorId(), user.getId()))
+        com.dypiu.nba.entity.School directorSchool = allSchools.stream()
+                .filter(s -> (s.getDirectorId() != null && Objects.equals(s.getDirectorId(), user.getId()))
                         || (s.getDirectorEmail() != null && s.getDirectorEmail().equalsIgnoreCase(user.getEmail()))
                         || (s.getDeanEmail() != null && s.getDeanEmail().equalsIgnoreCase(user.getEmail())))
                 .findFirst().orElse(null);
+        com.dypiu.nba.entity.School matchedSchool = directorSchool != null ? directorSchool : allSchools.stream()
+                .filter(s -> user.getSchoolId() != null && user.getSchoolId().equalsIgnoreCase(s.getId()))
+                .findFirst().orElse(null);
 
-        boolean isDirectorEligible = hasExplicitRoles
-                ? explicitRoles.contains("DIRECTOR")
-                : (user.getRole() == UserRole.DIRECTOR || matchedSchool != null);
+        boolean isDirectorEligible = user.getRole() == UserRole.DIRECTOR
+                || (hasExplicitRoles ? explicitRoles.contains("DIRECTOR") : directorSchool != null);
 
         List<com.dypiu.nba.entity.Department> allDepts = departmentRepository.findAll();
-        com.dypiu.nba.entity.Department matchedDept = allDepts.stream()
-                .filter(d -> (user.getDepartmentId() != null && user.getDepartmentId().equalsIgnoreCase(d.getId()))
-                        || (d.getHodEmail() != null && d.getHodEmail().equalsIgnoreCase(user.getEmail()))
+        com.dypiu.nba.entity.Department hodDept = allDepts.stream()
+                .filter(d -> (d.getHodEmail() != null && d.getHodEmail().equalsIgnoreCase(user.getEmail()))
                         || (d.getHodName() != null && d.getHodName().equalsIgnoreCase(user.getName()))
                         || (d.getHod() != null && d.getHod().equalsIgnoreCase(user.getName())))
                 .findFirst().orElse(null);
+        com.dypiu.nba.entity.Department matchedDept = hodDept != null ? hodDept : allDepts.stream()
+                .filter(d -> user.getDepartmentId() != null && user.getDepartmentId().equalsIgnoreCase(d.getId()))
+                .findFirst().orElse(null);
 
-        boolean isHodEligible = hasExplicitRoles
-                ? explicitRoles.contains("HOD")
-                : (user.getRole() == UserRole.HOD || matchedDept != null);
+        boolean isHodEligible = user.getRole() == UserRole.HOD
+                || (hasExplicitRoles ? explicitRoles.contains("HOD") : hodDept != null);
 
         List<com.dypiu.nba.entity.ProgrammeBatch> allBatches = programmeBatchRepository.findAll();
         com.dypiu.nba.entity.ProgrammeBatch matchedBatch = allBatches.stream()
@@ -525,9 +527,10 @@ public class AuthService {
                         || (user.getMasterProgrammeId() != null && user.getMasterProgrammeId().equals(p.getId()))))
                 .findFirst().orElse(null);
 
-        boolean isPcEligible = hasExplicitRoles
-                ? (explicitRoles.contains("PROGRAMME_COORDINATOR") || explicitRoles.contains("PC"))
-                : (user.getRole() == UserRole.PROGRAMME_COORDINATOR || matchedBatch != null || matchedProg != null);
+        boolean isPcEligible = user.getRole() == UserRole.PROGRAMME_COORDINATOR
+                || (hasExplicitRoles
+                        ? (explicitRoles.contains("PROGRAMME_COORDINATOR") || explicitRoles.contains("PC"))
+                        : (matchedBatch != null || matchedProg != null));
 
         List<com.dypiu.nba.entity.ProgrammeBatchCourse> courses = programmeBatchCourseRepository.findAll();
         int assignedCount = (int) courses.stream().filter(c -> c.getDeletedAt() == null && (
@@ -536,16 +539,18 @@ public class AuthService {
                 || (c.getAssignedFaculty() != null && (c.getAssignedFaculty().contains(user.getEmail()) || c.getAssignedFaculty().contains(user.getName())))
         )).count();
 
-        boolean isCcEligible = hasExplicitRoles
-                ? (explicitRoles.contains("COURSE_COORDINATOR") || explicitRoles.contains("FACULTY") || explicitRoles.contains("CC"))
-                : (user.getRole() == UserRole.FACULTY || assignedCount > 0);
+        boolean isCcEligible = user.getRole() == UserRole.FACULTY
+                || (hasExplicitRoles
+                        ? (explicitRoles.contains("COURSE_COORDINATOR") || explicitRoles.contains("FACULTY") || explicitRoles.contains("CC"))
+                        : (assignedCount > 0));
 
         List<UserProfileRoleDto> profiles = new ArrayList<>();
+        Set<String> seenProfileKeys = new LinkedHashSet<>();
 
         // 1. IQAC Profile (Max 1)
         if (isIqacEligible) {
             boolean isCur = "IQAC".equalsIgnoreCase(activeRole);
-            profiles.add(UserProfileRoleDto.builder()
+            addProfileIfAbsent(profiles, seenProfileKeys, UserProfileRoleDto.builder()
                     .role("IQAC")
                     .roleCode("IQAC")
                     .title("IQAC Administrator")
@@ -559,7 +564,7 @@ public class AuthService {
         // 1b. TRUSTEE Profile (Max 1)
         if (isTrusteeEligible) {
             boolean isCur = "TRUSTEE".equalsIgnoreCase(activeRole);
-            profiles.add(UserProfileRoleDto.builder()
+            addProfileIfAbsent(profiles, seenProfileKeys, UserProfileRoleDto.builder()
                     .role("TRUSTEE")
                     .roleCode("TRUSTEE")
                     .title("Trustee / Board Member")
@@ -577,10 +582,10 @@ public class AuthService {
 
         if (!orgAssignments.isEmpty()) {
             for (com.dypiu.nba.entity.UserOrganizationalAssignment a : orgAssignments) {
-                String role = a.getRole().toUpperCase();
+                String role = a.getRole() != null ? a.getRole().toUpperCase() : "";
                 if ("TRUSTEE".equals(role) || "TRUSTY".equals(role)) {
                     boolean isCur = "TRUSTEE".equalsIgnoreCase(activeRole);
-                    profiles.add(UserProfileRoleDto.builder()
+                    addProfileIfAbsent(profiles, seenProfileKeys, UserProfileRoleDto.builder()
                             .role("TRUSTEE")
                             .roleCode("TRUSTEE")
                             .title("Trustee / Board Member")
@@ -592,8 +597,8 @@ public class AuthService {
                 } else if ("SCHOOL_PROGRAMME_COORDINATOR".equals(role) || "SCHOOL_COORDINATOR".equals(role)) {
                     com.dypiu.nba.entity.School s = a.getSchoolId() != null ? schoolRepository.findById(a.getSchoolId()).orElse(null) : null;
                     String sName = s != null ? s.getName() : a.getSchoolId();
-                    boolean isCur = "SCHOOL_PROGRAMME_COORDINATOR".equalsIgnoreCase(activeRole) && Objects.equals(user.getSchoolId(), a.getSchoolId());
-                    profiles.add(UserProfileRoleDto.builder()
+                    boolean isCur = "SCHOOL_PROGRAMME_COORDINATOR".equalsIgnoreCase(activeRole) && Objects.equals(activeSchoolId, a.getSchoolId());
+                    addProfileIfAbsent(profiles, seenProfileKeys, UserProfileRoleDto.builder()
                             .role("SCHOOL_PROGRAMME_COORDINATOR")
                             .roleCode("SCHOOL_PROGRAMME_COORDINATOR")
                             .title("School Programme Coordinator")
@@ -607,8 +612,8 @@ public class AuthService {
                 } else if ("DIRECTOR".equals(role)) {
                     com.dypiu.nba.entity.School s = a.getSchoolId() != null ? schoolRepository.findById(a.getSchoolId()).orElse(null) : null;
                     String sName = s != null ? s.getName() : a.getSchoolId();
-                    boolean isCur = "DIRECTOR".equalsIgnoreCase(activeRole) && Objects.equals(user.getSchoolId(), a.getSchoolId());
-                    profiles.add(UserProfileRoleDto.builder()
+                    boolean isCur = "DIRECTOR".equalsIgnoreCase(activeRole) && Objects.equals(activeSchoolId, a.getSchoolId());
+                    addProfileIfAbsent(profiles, seenProfileKeys, UserProfileRoleDto.builder()
                             .role("DIRECTOR")
                             .roleCode("DIRECTOR")
                             .title("Director / Dean")
@@ -624,8 +629,8 @@ public class AuthService {
                     String dName = d != null ? d.getName() : a.getDepartmentId();
                     com.dypiu.nba.entity.School s = a.getSchoolId() != null ? schoolRepository.findById(a.getSchoolId()).orElse(null) : null;
                     String sName = s != null ? s.getName() : null;
-                    boolean isCur = "HOD".equalsIgnoreCase(activeRole) && Objects.equals(user.getDepartmentId(), a.getDepartmentId());
-                    profiles.add(UserProfileRoleDto.builder()
+                    boolean isCur = "HOD".equalsIgnoreCase(activeRole) && Objects.equals(activeDeptId, a.getDepartmentId());
+                    addProfileIfAbsent(profiles, seenProfileKeys, UserProfileRoleDto.builder()
                             .role("HOD")
                             .roleCode("HOD")
                             .title("Head of Department")
@@ -645,8 +650,8 @@ public class AuthService {
                     String dName = d != null ? d.getName() : null;
                     com.dypiu.nba.entity.School s = a.getSchoolId() != null ? schoolRepository.findById(a.getSchoolId()).orElse(null) : null;
                     String sName = s != null ? s.getName() : null;
-                    boolean isCur = ("PROGRAMME_COORDINATOR".equalsIgnoreCase(activeRole) || "PC".equalsIgnoreCase(activeRole)) && Objects.equals(user.getMasterProgrammeId(), a.getMasterProgrammeId());
-                    profiles.add(UserProfileRoleDto.builder()
+                    boolean isCur = ("PROGRAMME_COORDINATOR".equalsIgnoreCase(activeRole) || "PC".equalsIgnoreCase(activeRole)) && Objects.equals(activeProgId, a.getMasterProgrammeId());
+                    addProfileIfAbsent(profiles, seenProfileKeys, UserProfileRoleDto.builder()
                             .role("PROGRAMME_COORDINATOR")
                             .roleCode("PROGRAMME_COORDINATOR")
                             .title("Programme Coordinator")
@@ -661,13 +666,16 @@ public class AuthService {
                             .isActive(isCur)
                             .isCurrent(isCur)
                             .build());
-                } else if ("FACULTY".equals(role) || "COURSE_COORDINATOR".equals(role)) {
-                    boolean isCur = "COURSE_COORDINATOR".equalsIgnoreCase(activeRole) || "FACULTY".equalsIgnoreCase(activeRole) || "CC".equalsIgnoreCase(activeRole);
+                } else if ("FACULTY".equals(role) || "COURSE_COORDINATOR".equals(role) || "CC".equals(role)) {
+                    boolean roleMatches = "COURSE_COORDINATOR".equalsIgnoreCase(activeRole) || "FACULTY".equalsIgnoreCase(activeRole) || "CC".equalsIgnoreCase(activeRole);
+                    boolean schoolMatches = a.getSchoolId() == null || activeSchoolId == null || Objects.equals(activeSchoolId, a.getSchoolId());
+                    boolean deptMatches = a.getDepartmentId() == null || activeDeptId == null || Objects.equals(activeDeptId, a.getDepartmentId());
+                    boolean isCur = roleMatches && schoolMatches && deptMatches;
                     com.dypiu.nba.entity.School s = a.getSchoolId() != null ? schoolRepository.findById(a.getSchoolId()).orElse(null) : null;
                     String sName = s != null ? s.getName() : null;
                     com.dypiu.nba.entity.Department d = a.getDepartmentId() != null ? departmentRepository.findById(a.getDepartmentId()).orElse(null) : null;
                     String dName = d != null ? d.getName() : null;
-                    profiles.add(UserProfileRoleDto.builder()
+                    addProfileIfAbsent(profiles, seenProfileKeys, UserProfileRoleDto.builder()
                             .role("COURSE_COORDINATOR")
                             .roleCode("COURSE_COORDINATOR")
                             .title("Course Coordinator")
@@ -684,109 +692,126 @@ public class AuthService {
                             .build());
                 }
             }
-        } else {
-            // Legacy discovery fallback
-            // 1c. SCHOOL_PROGRAMME_COORDINATOR Profile (Max 1)
-            if (isSpcEligible) {
-                String sId = matchedSchool != null ? matchedSchool.getId() : user.getSchoolId();
-                String sName = matchedSchool != null ? matchedSchool.getName() : null;
-                boolean isCur = "SCHOOL_PROGRAMME_COORDINATOR".equalsIgnoreCase(activeRole);
-                profiles.add(UserProfileRoleDto.builder()
-                        .role("SCHOOL_PROGRAMME_COORDINATOR")
-                        .roleCode("SCHOOL_PROGRAMME_COORDINATOR")
-                        .title("School Programme Coordinator")
-                        .displayName(sName != null ? "School Programme Coordinator (" + sName + ")" : "School Programme Coordinator")
-                        .description("School-wide academic programme coordination & observation" + (sName != null ? " for " + sName : ""))
-                        .schoolId(sId)
-                        .schoolName(sName)
-                        .isActive(isCur)
-                        .isCurrent(isCur)
-                        .build());
-            }
+        }
 
-            // 2. DIRECTOR Profile (Max 1)
-            if (isDirectorEligible) {
-                String sId = matchedSchool != null ? matchedSchool.getId() : user.getSchoolId();
-                String sName = matchedSchool != null ? matchedSchool.getName() : null;
-                boolean isCur = "DIRECTOR".equalsIgnoreCase(activeRole);
-                profiles.add(UserProfileRoleDto.builder()
-                        .role("DIRECTOR")
-                        .roleCode("DIRECTOR")
-                        .title("Director / Dean")
-                        .displayName(sName != null ? "Director (" + sName + ")" : "Director / Dean")
-                        .description("School-wide executive authority" + (sName != null ? " for " + sName : ""))
-                        .schoolId(sId)
-                        .schoolName(sName)
-                        .isActive(isCur)
-                        .isCurrent(isCur)
-                        .build());
-            }
+        // Fallback / supplemental discovery for roles present on User entity or academic leadership tables
+        // that are not yet represented in user_organizational_assignments
+        if (isSpcEligible && !hasRoleInProfiles(profiles, "SCHOOL_PROGRAMME_COORDINATOR")) {
+            String sId = matchedSchool != null ? matchedSchool.getId() : user.getSchoolId();
+            String sName = matchedSchool != null ? matchedSchool.getName() : resolveSchoolName(sId);
+            boolean isCur = "SCHOOL_PROGRAMME_COORDINATOR".equalsIgnoreCase(activeRole) && Objects.equals(activeSchoolId, sId);
+            addProfileIfAbsent(profiles, seenProfileKeys, UserProfileRoleDto.builder()
+                    .role("SCHOOL_PROGRAMME_COORDINATOR")
+                    .roleCode("SCHOOL_PROGRAMME_COORDINATOR")
+                    .title("School Programme Coordinator")
+                    .displayName(sName != null ? "School Programme Coordinator (" + sName + ")" : "School Programme Coordinator")
+                    .description("School-wide academic programme coordination & observation" + (sName != null ? " for " + sName : ""))
+                    .schoolId(sId)
+                    .schoolName(sName)
+                    .isActive(isCur)
+                    .isCurrent(isCur)
+                    .build());
+        }
 
-            // 3. HOD Profile (Max 1)
-            if (isHodEligible) {
-                String dId = matchedDept != null ? matchedDept.getId() : user.getDepartmentId();
-                String dName = matchedDept != null ? matchedDept.getName() : null;
-                String sId = matchedDept != null ? matchedDept.getSchoolId() : user.getSchoolId();
-                boolean isCur = "HOD".equalsIgnoreCase(activeRole);
-                profiles.add(UserProfileRoleDto.builder()
-                        .role("HOD")
-                        .roleCode("HOD")
-                        .title("Head of Department")
-                        .displayName(dName != null ? "Head of Department (" + dName + ")" : "Head of Department")
-                        .description("Department-wide curriculum and batch management" + (dName != null ? " for " + dName : ""))
-                        .schoolId(sId)
-                        .departmentId(dId)
-                        .departmentName(dName)
-                        .isActive(isCur)
-                        .isCurrent(isCur)
-                        .build());
-            }
+        if (isDirectorEligible && !hasRoleInProfiles(profiles, "DIRECTOR")) {
+            String sId = matchedSchool != null ? matchedSchool.getId() : user.getSchoolId();
+            String sName = matchedSchool != null ? matchedSchool.getName() : resolveSchoolName(sId);
+            boolean isCur = "DIRECTOR".equalsIgnoreCase(activeRole) && Objects.equals(activeSchoolId, sId);
+            addProfileIfAbsent(profiles, seenProfileKeys, UserProfileRoleDto.builder()
+                    .role("DIRECTOR")
+                    .roleCode("DIRECTOR")
+                    .title("Director / Dean")
+                    .displayName(sName != null ? "Director (" + sName + ")" : "Director / Dean")
+                    .description("School-wide executive authority" + (sName != null ? " for " + sName : ""))
+                    .schoolId(sId)
+                    .schoolName(sName)
+                    .isActive(isCur)
+                    .isCurrent(isCur)
+                    .build());
+        }
 
-            // 4. PROGRAMME_COORDINATOR Profile (Max 1)
-            if (isPcEligible) {
-                String pBatchId = matchedBatch != null ? matchedBatch.getId() : null;
-                String pBatchName = matchedBatch != null ? matchedBatch.getName() : (matchedProg != null ? matchedProg.getName() : null);
-                String mProgId = matchedBatch != null ? matchedBatch.getMasterProgrammeId() : (matchedProg != null ? matchedProg.getId() : user.getMasterProgrammeId());
-                String dId = user.getDepartmentId();
-                if (mProgId != null) {
-                    dId = masterProgrammeRepository.findById(mProgId)
-                            .map(com.dypiu.nba.entity.MasterProgramme::getDepartmentId)
-                            .orElse(user.getDepartmentId());
-                }
+        if (isHodEligible && !hasRoleInProfiles(profiles, "HOD")) {
+            String dId = matchedDept != null ? matchedDept.getId() : user.getDepartmentId();
+            String dName = matchedDept != null ? matchedDept.getName() : resolveDepartmentName(dId);
+            String sId = matchedDept != null ? matchedDept.getSchoolId() : user.getSchoolId();
+            String sName = resolveSchoolName(sId);
+            boolean isCur = "HOD".equalsIgnoreCase(activeRole) && Objects.equals(activeDeptId, dId);
+            addProfileIfAbsent(profiles, seenProfileKeys, UserProfileRoleDto.builder()
+                    .role("HOD")
+                    .roleCode("HOD")
+                    .title("Head of Department")
+                    .displayName(dName != null ? "Head of Department (" + dName + ")" : "Head of Department")
+                    .description("Department-wide curriculum and batch management" + (dName != null ? " for " + dName : ""))
+                    .schoolId(sId)
+                    .schoolName(sName)
+                    .departmentId(dId)
+                    .departmentName(dName)
+                    .isActive(isCur)
+                    .isCurrent(isCur)
+                    .build());
+        }
 
-                boolean isCur = "PROGRAMME_COORDINATOR".equalsIgnoreCase(activeRole) || "PC".equalsIgnoreCase(activeRole);
-                profiles.add(UserProfileRoleDto.builder()
-                        .role("PROGRAMME_COORDINATOR")
-                        .roleCode("PROGRAMME_COORDINATOR")
-                        .title("Programme Coordinator")
-                        .displayName(pBatchName != null ? "Programme Coordinator (" + pBatchName + ")" : "Programme Coordinator")
-                        .description("Programme batch target configuration & OBE attainment tracking")
-                        .departmentId(dId)
-                        .masterProgrammeId(mProgId)
-                        .programmeBatchId(pBatchId)
-                        .programmeBatchName(pBatchName)
-                        .schoolId(user.getSchoolId())
-                        .isActive(isCur)
-                        .isCurrent(isCur)
-                        .build());
+        if (isPcEligible && !hasRoleInProfiles(profiles, "PROGRAMME_COORDINATOR")) {
+            String pBatchId = matchedBatch != null ? matchedBatch.getId() : null;
+            String mProgId = matchedBatch != null ? matchedBatch.getMasterProgrammeId() : (matchedProg != null ? matchedProg.getId() : user.getMasterProgrammeId());
+            String mProgName = matchedProg != null ? matchedProg.getName() : resolveMasterProgrammeName(mProgId);
+            String pBatchName = matchedBatch != null ? matchedBatch.getName() : mProgName;
+            String dId = user.getDepartmentId();
+            if (mProgId != null) {
+                dId = masterProgrammeRepository.findById(mProgId)
+                        .map(com.dypiu.nba.entity.MasterProgramme::getDepartmentId)
+                        .orElse(user.getDepartmentId());
             }
+            String dName = resolveDepartmentName(dId);
+            String sId = user.getSchoolId();
+            if (sId == null && dId != null) {
+                sId = departmentRepository.findById(dId)
+                        .map(com.dypiu.nba.entity.Department::getSchoolId)
+                        .orElse(null);
+            }
+            String sName = resolveSchoolName(sId);
 
-            // 5. COURSE_COORDINATOR / FACULTY Profile (Max 1)
-            if (isCcEligible) {
-                boolean isCur = "COURSE_COORDINATOR".equalsIgnoreCase(activeRole) || "FACULTY".equalsIgnoreCase(activeRole) || "CC".equalsIgnoreCase(activeRole);
-                profiles.add(UserProfileRoleDto.builder()
-                        .role("COURSE_COORDINATOR")
-                        .roleCode("COURSE_COORDINATOR")
-                        .title("Course Coordinator")
-                        .displayName("Course Coordinator / Faculty")
-                        .description("Course outcomes, assessment targets, mark entry & course-level ATR")
-                        .assignedCoursesCount(assignedCount)
-                        .departmentId(user.getDepartmentId())
-                        .schoolId(user.getSchoolId())
-                        .isActive(isCur)
-                        .isCurrent(isCur)
-                        .build());
-            }
+            boolean isCur = ("PROGRAMME_COORDINATOR".equalsIgnoreCase(activeRole) || "PC".equalsIgnoreCase(activeRole))
+                    && (mProgId == null || activeProgId == null || Objects.equals(activeProgId, mProgId));
+            addProfileIfAbsent(profiles, seenProfileKeys, UserProfileRoleDto.builder()
+                    .role("PROGRAMME_COORDINATOR")
+                    .roleCode("PROGRAMME_COORDINATOR")
+                    .title("Programme Coordinator")
+                    .displayName(pBatchName != null ? "Programme Coordinator (" + pBatchName + ")" : "Programme Coordinator")
+                    .description("Programme batch target configuration & OBE attainment tracking")
+                    .schoolId(sId)
+                    .schoolName(sName)
+                    .departmentId(dId)
+                    .departmentName(dName)
+                    .masterProgrammeId(mProgId)
+                    .masterProgrammeName(mProgName)
+                    .programmeBatchId(pBatchId)
+                    .programmeBatchName(pBatchName)
+                    .isActive(isCur)
+                    .isCurrent(isCur)
+                    .build());
+        }
+
+        if (isCcEligible && !hasRoleInProfiles(profiles, "COURSE_COORDINATOR")) {
+            boolean isCur = "COURSE_COORDINATOR".equalsIgnoreCase(activeRole) || "FACULTY".equalsIgnoreCase(activeRole) || "CC".equalsIgnoreCase(activeRole);
+            String sId = user.getSchoolId();
+            String sName = resolveSchoolName(sId);
+            String dId = user.getDepartmentId();
+            String dName = resolveDepartmentName(dId);
+            addProfileIfAbsent(profiles, seenProfileKeys, UserProfileRoleDto.builder()
+                    .role("COURSE_COORDINATOR")
+                    .roleCode("COURSE_COORDINATOR")
+                    .title("Course Coordinator")
+                    .displayName("Course Coordinator / Faculty" + (sName != null ? " (" + sName + ")" : ""))
+                    .description("Course outcomes, assessment targets, mark entry & course-level ATR")
+                    .assignedCoursesCount(assignedCount)
+                    .schoolId(sId)
+                    .schoolName(sName)
+                    .departmentId(dId)
+                    .departmentName(dName)
+                    .isActive(isCur)
+                    .isCurrent(isCur)
+                    .build());
         }
 
         // If no profiles discovered, at least include user's primary role (Max 1)
@@ -937,6 +962,60 @@ public class AuthService {
             }
         }
         return user.getRole() != null ? user.getRole().name() : "FACULTY";
+    }
+
+    private String resolveRequestScopeAttribute(String attributeName, String fallbackValue) {
+        org.springframework.web.context.request.RequestAttributes attrs = org.springframework.web.context.request.RequestContextHolder.getRequestAttributes();
+        if (attrs != null) {
+            Object val = attrs.getAttribute(attributeName, org.springframework.web.context.request.RequestAttributes.SCOPE_REQUEST);
+            if (val instanceof String str && !str.isBlank()) {
+                return str.trim();
+            }
+        }
+        return fallbackValue;
+    }
+
+    private void addProfileIfAbsent(List<UserProfileRoleDto> profiles, Set<String> seenKeys, UserProfileRoleDto candidate) {
+        if (candidate == null || candidate.getRole() == null) {
+            return;
+        }
+        String key = String.join("|",
+                candidate.getRole().toUpperCase(),
+                candidate.getSchoolId() != null ? candidate.getSchoolId() : "",
+                candidate.getDepartmentId() != null ? candidate.getDepartmentId() : "",
+                candidate.getMasterProgrammeId() != null ? candidate.getMasterProgrammeId() : ""
+        );
+        if (seenKeys.add(key)) {
+            profiles.add(candidate);
+        }
+    }
+
+    private boolean hasRoleInProfiles(List<UserProfileRoleDto> profiles, String targetRole) {
+        if (targetRole == null || profiles == null) {
+            return false;
+        }
+        return profiles.stream().anyMatch(p -> targetRole.equalsIgnoreCase(p.getRole()));
+    }
+
+    private String resolveSchoolName(String schoolId) {
+        if (schoolId == null || schoolId.isBlank()) {
+            return null;
+        }
+        return schoolRepository.findById(schoolId).map(com.dypiu.nba.entity.School::getName).orElse(schoolId);
+    }
+
+    private String resolveDepartmentName(String departmentId) {
+        if (departmentId == null || departmentId.isBlank()) {
+            return null;
+        }
+        return departmentRepository.findById(departmentId).map(com.dypiu.nba.entity.Department::getName).orElse(departmentId);
+    }
+
+    private String resolveMasterProgrammeName(String masterProgrammeId) {
+        if (masterProgrammeId == null || masterProgrammeId.isBlank()) {
+            return null;
+        }
+        return masterProgrammeRepository.findById(masterProgrammeId).map(com.dypiu.nba.entity.MasterProgramme::getName).orElse(masterProgrammeId);
     }
 
     private AuthResponse buildAuthResponse(User user) {

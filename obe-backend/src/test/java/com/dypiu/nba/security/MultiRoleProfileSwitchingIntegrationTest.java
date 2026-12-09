@@ -45,6 +45,9 @@ public class MultiRoleProfileSwitchingIntegrationTest {
     private ProgrammeBatchCourseRepository programmeBatchCourseRepository;
 
     @Autowired
+    private UserOrganizationalAssignmentRepository userOrganizationalAssignmentRepository;
+
+    @Autowired
     private JwtTokenProvider jwtTokenProvider;
 
     private User testUser;
@@ -211,5 +214,63 @@ public class MultiRoleProfileSwitchingIntegrationTest {
         assertTrue(response.getProfiles().stream().anyMatch(p -> "HOD".equals(p.getRole())));
         assertTrue(response.getProfiles().stream().anyMatch(p -> "COURSE_COORDINATOR".equals(p.getRole())));
         assertFalse(response.getProfiles().stream().anyMatch(p -> "PROGRAMME_COORDINATOR".equals(p.getRole())), "PC should not be included");
+    }
+
+    @Test
+    @DisplayName("User with primaryRole PROGRAMME_COORDINATOR and FACULTY orgAssignment discovers both profiles")
+    void testPrimaryRoleDiscoveredAlongsideOrgAssignment() {
+        User pcFacultyUser = userRepository.save(User.builder()
+                .username("pc_faculty_user")
+                .email("pc.faculty@dypiu.ac.in")
+                .name("Dr PC Faculty")
+                .passwordHash("hashed")
+                .role(UserRole.PROGRAMME_COORDINATOR)
+                .schoolId(school.getId())
+                .departmentId(department.getId())
+                .masterProgrammeId(programme.getId())
+                .isActive(true)
+                .build());
+
+        userOrganizationalAssignmentRepository.save(UserOrganizationalAssignment.builder()
+                .userId(pcFacultyUser.getId())
+                .role("FACULTY")
+                .schoolId(school.getId())
+                .isActive(true)
+                .build());
+
+        Principal principal = () -> pcFacultyUser.getUsername();
+        UserRolesResponseDto response = authService.getAvailableRoles(principal);
+
+        assertNotNull(response);
+        assertEquals("PROGRAMME_COORDINATOR", response.getPrimaryRole());
+        assertEquals(2, response.getProfiles().size(), "Should discover both COURSE_COORDINATOR and PROGRAMME_COORDINATOR");
+        assertTrue(response.getProfiles().stream().anyMatch(p -> "COURSE_COORDINATOR".equals(p.getRole())));
+        assertTrue(response.getProfiles().stream().anyMatch(p -> "PROGRAMME_COORDINATOR".equals(p.getRole())));
+    }
+
+    @Test
+    @DisplayName("Trustee with TRUSTEE orgAssignment does not receive duplicate TRUSTEE profiles")
+    void testTrusteeProfileNotDuplicated() {
+        User trustee = userRepository.save(User.builder()
+                .username("trustee_user")
+                .email("trustee@dypiu.ac.in")
+                .name("Trustee User")
+                .passwordHash("hashed")
+                .role(UserRole.TRUSTEE)
+                .isActive(true)
+                .build());
+
+        userOrganizationalAssignmentRepository.save(UserOrganizationalAssignment.builder()
+                .userId(trustee.getId())
+                .role("TRUSTEE")
+                .isActive(true)
+                .build());
+
+        Principal principal = () -> trustee.getUsername();
+        UserRolesResponseDto response = authService.getAvailableRoles(principal);
+
+        assertNotNull(response);
+        long trusteeCount = response.getProfiles().stream().filter(p -> "TRUSTEE".equals(p.getRole())).count();
+        assertEquals(1, trusteeCount, "TRUSTEE profile must not be duplicated");
     }
 }

@@ -509,6 +509,13 @@ public class UserController {
         }
 
         User saved = userRepository.save(user);
+
+        if (body.containsKey("assignments") || body.containsKey("schools") || body.containsKey("schoolIds")) {
+            attachAssignmentsFromPayload(saved, body);
+        } else if ((body.containsKey("role") || body.containsKey("roles")) && assignmentService != null) {
+            syncAssignmentsForUserRoles(saved);
+        }
+
         if (auditLogService != null) {
             auditLogService.recordSuccess(com.dypiu.nba.audit.AuditAction.CREATE, com.dypiu.nba.audit.ResourceType.USER, String.valueOf(saved.getId()), null, "ACTIVE", "Created User " + saved.getName(), java.util.Map.of("username", saved.getUsername(), "role", saved.getRole() != null ? saved.getRole().name() : ""));
         }
@@ -550,11 +557,38 @@ public class UserController {
         }
 
         User saved = userRepository.save(user);
+        if (assignmentService != null) {
+            syncAssignmentsForUserRoles(saved);
+        }
         return ResponseEntity.ok(ApiResponse.<UserDto>builder()
                 .success(true)
                 .message("User roles updated successfully.")
                 .data(toDto(saved))
                 .build());
+    }
+
+    private void syncAssignmentsForUserRoles(User user) {
+        if (user == null || user.getId() == null || assignmentService == null) {
+            return;
+        }
+        for (String r : user.getRoleList()) {
+            if (r == null || r.isBlank()) continue;
+            String normalized = r.trim().toUpperCase();
+            boolean isInstitutionWide = "IQAC".equals(normalized) || "TRUSTEE".equals(normalized) || "TRUSTY".equals(normalized);
+            if (!isInstitutionWide && user.getSchoolId() == null) {
+                continue;
+            }
+            try {
+                assignmentService.addAssignment(user.getId(), AssignmentRequestDto.builder()
+                        .role(normalized)
+                        .schoolId(isInstitutionWide ? null : user.getSchoolId())
+                        .departmentId(isInstitutionWide || "DIRECTOR".equals(normalized) || "SCHOOL_PROGRAMME_COORDINATOR".equals(normalized) ? null : user.getDepartmentId())
+                        .masterProgrammeId("PROGRAMME_COORDINATOR".equals(normalized) || "PC".equals(normalized) || "FACULTY".equals(normalized) || "COURSE_COORDINATOR".equals(normalized) ? user.getMasterProgrammeId() : null)
+                        .build());
+            } catch (Exception ignored) {
+                // Preserve existing updateUser/updateUserRoles behavior if a role's specific scope is not yet set
+            }
+        }
     }
 
     @GetMapping("/{id}")
