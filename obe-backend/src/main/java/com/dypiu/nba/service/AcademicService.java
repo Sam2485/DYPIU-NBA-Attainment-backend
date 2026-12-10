@@ -2394,6 +2394,23 @@ public class AcademicService {
 
         boolean isNewProg = (finalProg.getId() == null || !masterProgrammeRepository.existsByIdAndDeletedAtIsNull(finalProg.getId()));
         MasterProgramme saved = masterProgrammeRepository.save(finalProg);
+        if (saved.getDurationYears() != null && saved.getDurationYears() > 0) {
+            List<ProgrammeBatch> batches = programmeBatchRepository.findByMasterProgrammeIdAndDeletedAtIsNull(saved.getId());
+            boolean batchUpdated = false;
+            for (ProgrammeBatch b : batches) {
+                if (!Objects.equals(b.getDurationYears(), saved.getDurationYears())) {
+                    b.setDurationYears(saved.getDurationYears());
+                    if (b.getStartYear() != null) {
+                        b.setEndYear(b.getStartYear() + saved.getDurationYears());
+                    }
+                    programmeBatchRepository.save(b);
+                    batchUpdated = true;
+                }
+            }
+            if (batchUpdated && academicLookupCacheService != null) {
+                academicLookupCacheService.evictProgrammeBatchCache();
+            }
+        }
         if (auditLogService != null) {
             auditLogService.recordSuccess(isNewProg ? com.dypiu.nba.audit.AuditAction.CREATE : com.dypiu.nba.audit.AuditAction.UPDATE, com.dypiu.nba.audit.ResourceType.MASTER_PROGRAMME, saved.getId(), null, "ACTIVE", isNewProg ? "Created MasterProgramme" : "Updated MasterProgramme", java.util.Map.of("degreeAwarded", saved.getDegreeAwarded() != null ? saved.getDegreeAwarded() : "", "name", saved.getName() != null ? saved.getName() : ""));
         }

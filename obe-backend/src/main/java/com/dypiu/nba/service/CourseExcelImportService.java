@@ -244,42 +244,48 @@ public class CourseExcelImportService {
                     String rawCoord = getCellText(row, mapping.getCoordinatorCol(), formatter);
 
                     // 1. Course Code
-                    if (rawCode.isBlank()) {
-                        issues.add("Course Code is required.");
-                        isError = true;
-                    }
                     String finalCode = rawCode.trim().toUpperCase();
+                    if (finalCode.isBlank()) {
+                        finalCode = "COURSE-" + sheetSemester + "-" + rowNumber;
+                        issues.add("Course Code was empty; defaulted to '" + finalCode + "'.");
+                        isWarning = true;
+                    }
 
                     // 2. Course Name
-                    if (rawName.isBlank()) {
-                        issues.add("Course Name is required.");
-                        isError = true;
+                    String finalName = rawName.trim();
+                    if (finalName.isBlank()) {
+                        finalName = finalCode;
+                        issues.add("Course Name was empty; defaulted to '" + finalName + "'.");
+                        isWarning = true;
                     }
 
                     // 3. Credits
-                    Integer credits = null;
+                    Integer credits = 3;
                     if (rawCredits.isBlank()) {
-                        issues.add("Credits is required.");
-                        isError = true;
+                        issues.add("Credits was empty; defaulted to 3.");
+                        isWarning = true;
                     } else {
                         try {
                             double credDbl = Double.parseDouble(rawCredits.trim());
-                            credits = (int) Math.round(credDbl);
-                            if (credits <= 0) {
-                                issues.add("Credits must be greater than 0.");
-                                isError = true;
+                            int parsedCredits = (int) Math.round(credDbl);
+                            if (parsedCredits <= 0) {
+                                issues.add("Credits (" + rawCredits + ") was <= 0; defaulted to 3.");
+                                isWarning = true;
+                            } else {
+                                credits = parsedCredits;
                             }
                         } catch (Exception e) {
-                            issues.add("Credits must be a valid number (e.g. 3, 4).");
-                            isError = true;
+                            issues.add("Credits '" + rawCredits + "' is not numeric; defaulted to 3.");
+                            isWarning = true;
                         }
                     }
 
                     // 4. Course Type
                     String normalizedType = normalizeCourseType(rawType);
                     if (!VALID_COURSE_TYPES.contains(normalizedType)) {
-                        issues.add("Invalid course type '" + rawType + "'. Supported types: THEORY, PRACTICAL, LAB, THEORY_PRACTICAL, PROJECT, AUDIT, ELECTIVE.");
-                        isError = true;
+                        issues.add("Unrecognized course type '" + rawType + "'; defaulted to THEORY.");
+                        normalizedType = "THEORY";
+                        isWarning = true;
                     }
 
                     // 5. Row Semester check against sheet semester
@@ -287,15 +293,14 @@ public class CourseExcelImportService {
                         try {
                             int parsedRowSem = (int) Math.round(Double.parseDouble(rawSem.trim()));
                             if (parsedRowSem != sheetSemester) {
-                                issues.add("Row semester (" + parsedRowSem + ") does not match sheet semester (" + sheetSemester + ").");
-                                isError = true;
+                                issues.add("Row semester (" + parsedRowSem + ") differs from sheet semester (" + sheetSemester + "); using Sem " + sheetSemester + ".");
+                                isWarning = true;
                             }
                         } catch (Exception e) {
-                            // If row semester is not numeric but has text, test if it matches sheet
                             Integer semFromText = parseSemesterNumber(rawSem);
                             if (semFromText == null || semFromText != sheetSemester) {
-                                issues.add("Row semester '" + rawSem + "' does not match sheet semester (" + sheetSemester + ").");
-                                isError = true;
+                                issues.add("Row semester '" + rawSem + "' differs from sheet semester (" + sheetSemester + "); using Sem " + sheetSemester + ".");
+                                isWarning = true;
                             }
                         }
                     }
@@ -306,7 +311,7 @@ public class CourseExcelImportService {
                         String lowerCode = finalCode.toLowerCase();
                         if (workbookSeenCodes.containsKey(lowerCode)) {
                             issues.add("Duplicate course code '" + finalCode + "' in workbook (already present in " + workbookSeenCodes.get(lowerCode) + ").");
-                            isError = true;
+                            isWarning = true;
                             isDuplicate = true;
                         } else {
                             workbookSeenCodes.put(lowerCode, "Sheet '" + sheetName + "', Row " + rowNumber);
@@ -314,7 +319,7 @@ public class CourseExcelImportService {
 
                         if (existingCodeSet.contains(lowerCode)) {
                             issues.add("Course code '" + finalCode + "' already exists in this Programme Batch.");
-                            isError = true;
+                            isWarning = true;
                             isDuplicate = true;
                         }
                     }
@@ -348,10 +353,8 @@ public class CourseExcelImportService {
                         coordMatched = true; // Optional coordinator, so empty is considered valid
                     }
 
-                    String status = isDuplicate ? "DUPLICATE" : (isError ? "INVALID" : (isWarning ? "WARNING" : "VALID"));
-                    if (isError) {
-                        errorCount++;
-                    } else if (isWarning) {
+                    String status = isDuplicate ? "DUPLICATE" : (isWarning ? "WARNING" : "VALID");
+                    if (isWarning) {
                         warningCount++;
                     } else {
                         validCount++;
@@ -363,7 +366,7 @@ public class CourseExcelImportService {
                             .sheetName(sheetName)
                             .semester(sheetSemester)
                             .courseCode(finalCode)
-                            .courseName(rawName.trim())
+                            .courseName(finalName)
                             .credits(credits)
                             .courseType(normalizedType)
                             .coordinatorRaw(rawCoord.trim())
@@ -440,9 +443,8 @@ public class CourseExcelImportService {
             academicService.enforceSemesterAllocationEditability(programmeBatchId, semester);
 
             for (CourseImportItemDto item : items) {
-                if ("INVALID".equals(item.getStatus()) || "DUPLICATE".equals(item.getStatus())) {
-                    throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                            "Cannot commit import: Row " + item.getRowNumber() + " (" + item.getCourseCode() + ") has validation errors.");
+                if ("DUPLICATE".equals(item.getStatus())) {
+                    continue;
                 }
 
                 String offeringId = "offering-" + UUID.randomUUID().toString().substring(0, 8);
@@ -536,14 +538,14 @@ public class CourseExcelImportService {
     }
 
     private int resolveDurationYears(ProgrammeBatch batch) {
-        if (batch.getDurationYears() != null && batch.getDurationYears() > 0) {
-            return batch.getDurationYears();
-        }
         if (batch.getMasterProgrammeId() != null) {
             Optional<MasterProgramme> mpOpt = masterProgrammeRepository.findById(batch.getMasterProgrammeId());
             if (mpOpt.isPresent() && mpOpt.get().getDurationYears() != null && mpOpt.get().getDurationYears() > 0) {
                 return mpOpt.get().getDurationYears();
             }
+        }
+        if (batch.getDurationYears() != null && batch.getDurationYears() > 0) {
+            return batch.getDurationYears();
         }
         return 4; // Standard fallback
     }
