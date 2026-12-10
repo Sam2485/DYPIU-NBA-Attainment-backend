@@ -1572,32 +1572,35 @@ public class AcademicService {
                 .filter(u -> u.getIsActive() == null || Boolean.TRUE.equals(u.getIsActive()))
                 .collect(Collectors.toList());
 
+        Map<Long, List<com.dypiu.nba.entity.UserOrganizationalAssignment>> assignmentsByUserId =
+                userOrganizationalAssignmentRepository != null
+                        ? userOrganizationalAssignmentRepository.findAllByIsActiveTrue().stream()
+                                .filter(a -> a.getUserId() != null)
+                                .collect(Collectors.groupingBy(com.dypiu.nba.entity.UserOrganizationalAssignment::getUserId))
+                        : Collections.emptyMap();
+
         if (role == null || role.isBlank() || role.equalsIgnoreCase("ALL")) {
             users = allActiveUsers;
         } else {
             String searchRole = role.trim().toUpperCase().replace("-", "_");
             users = allActiveUsers.stream().filter(u -> {
-                if (u.getRole() != null && (
-                        u.getRole().name().equalsIgnoreCase(searchRole)
-                        || ((u.getRole() == UserRole.FACULTY || u.getRole() == UserRole.PROGRAMME_COORDINATOR || u.getRole() == UserRole.HOD) && (searchRole.equals("COURSE_COORDINATOR") || searchRole.equals("CC") || searchRole.equals("FACULTY")))
-                        || (u.getRole() == UserRole.PROGRAMME_COORDINATOR && (searchRole.equals("COORDINATOR") || searchRole.equals("PC") || searchRole.equals("PROGRAMME_COORDINATOR")))
-                )) {
+                if (u.getRole() != null && roleMatchesSearch(u.getRole().name(), searchRole)) {
                     return true;
                 }
-                return u.getRoleList().stream().anyMatch(r -> {
-                    String clean = r.trim().toUpperCase().replace("-", "_");
-                    return clean.equalsIgnoreCase(searchRole)
-                            || (clean.equals("FACULTY") && (searchRole.equals("COURSE_COORDINATOR") || searchRole.equals("CC")))
-                            || (clean.equals("COURSE_COORDINATOR") && searchRole.equals("FACULTY"))
-                            || (clean.equals("PROGRAMME_COORDINATOR") && (searchRole.equals("COORDINATOR") || searchRole.equals("PC") || searchRole.equals("COURSE_COORDINATOR") || searchRole.equals("FACULTY")))
-                            || (clean.equals("HOD") && (searchRole.equals("COURSE_COORDINATOR") || searchRole.equals("FACULTY")));
-                });
+                if (u.getRoleList().stream().anyMatch(r -> roleMatchesSearch(r, searchRole))) {
+                    return true;
+                }
+                List<com.dypiu.nba.entity.UserOrganizationalAssignment> userAssignments = assignmentsByUserId.getOrDefault(u.getId(), Collections.emptyList());
+                return userAssignments.stream().anyMatch(a -> a.getRole() != null && roleMatchesSearch(a.getRole(), searchRole));
             }).collect(Collectors.toList());
         }
 
         if (departmentId != null && !departmentId.isBlank()) {
+            String targetDeptId = departmentId.trim();
             users = users.stream()
-                    .filter(u -> u.getDepartmentId() != null && u.getDepartmentId().equalsIgnoreCase(departmentId.trim()))
+                    .filter(u -> (u.getDepartmentId() != null && u.getDepartmentId().equalsIgnoreCase(targetDeptId))
+                            || assignmentsByUserId.getOrDefault(u.getId(), Collections.emptyList()).stream()
+                                    .anyMatch(a -> a.getDepartmentId() != null && a.getDepartmentId().equalsIgnoreCase(targetDeptId)))
                     .collect(Collectors.toList());
         }
 
@@ -1605,23 +1608,29 @@ public class AcademicService {
         if (scope != null && (scope.isDirector() || scope.isSchoolProgrammeCoordinator())) {
             String schoolId = scope.getRequiredSchoolId();
             users = users.stream()
-                    .filter(u -> u.getSchoolId() != null && u.getSchoolId().equalsIgnoreCase(schoolId))
+                    .filter(u -> (u.getSchoolId() != null && u.getSchoolId().equalsIgnoreCase(schoolId))
+                            || assignmentsByUserId.getOrDefault(u.getId(), Collections.emptyList()).stream()
+                                    .anyMatch(a -> a.getSchoolId() != null && a.getSchoolId().equalsIgnoreCase(schoolId)))
                     .collect(Collectors.toList());
         } else if (scope != null && scope.isHod()) {
             String schoolId = scope.getRequiredSchoolId();
             String deptId = scope.getRequiredDepartmentId();
             users = users.stream()
-                    .filter(u -> (u.getSchoolId() == null || u.getSchoolId().equalsIgnoreCase(schoolId))
+                    .filter(u -> ((u.getSchoolId() == null || u.getSchoolId().equalsIgnoreCase(schoolId))
                             && (u.getDepartmentId() == null || u.getDepartmentId().equalsIgnoreCase(deptId)))
+                            || assignmentsByUserId.getOrDefault(u.getId(), Collections.emptyList()).stream()
+                                    .anyMatch(a -> a.getSchoolId() != null && a.getSchoolId().equalsIgnoreCase(schoolId)
+                                            && (a.getDepartmentId() == null || a.getDepartmentId().equalsIgnoreCase(deptId))))
                     .collect(Collectors.toList());
         } else if (scope != null && scope.isProgrammeCoordinator()) {
             if (scope.hasSchoolScope()) {
                 String schoolId = scope.getSchoolId();
-                users = users.stream().filter(u -> u.getSchoolId() == null || u.getSchoolId().equalsIgnoreCase(schoolId)).collect(Collectors.toList());
-            }
-            if (scope.hasDepartmentScope()) {
-                String deptId = scope.getDepartmentId();
-                users = users.stream().filter(u -> u.getDepartmentId() == null || u.getDepartmentId().equalsIgnoreCase(deptId)).collect(Collectors.toList());
+                users = users.stream()
+                        .filter(u -> u.getSchoolId() == null
+                                || u.getSchoolId().equalsIgnoreCase(schoolId)
+                                || assignmentsByUserId.getOrDefault(u.getId(), Collections.emptyList()).stream()
+                                        .anyMatch(a -> a.getSchoolId() != null && a.getSchoolId().equalsIgnoreCase(schoolId)))
+                        .collect(Collectors.toList());
             }
         }
 
@@ -1659,6 +1668,18 @@ public class AcademicService {
 
         log.debug("[AcademicService] Fetched users by role (" + role + "): count=" + dtos.size());
         return dtos;
+    }
+
+    private boolean roleMatchesSearch(String candidateRole, String searchRole) {
+        if (candidateRole == null || searchRole == null) {
+            return false;
+        }
+        String clean = candidateRole.trim().toUpperCase().replace("-", "_");
+        return clean.equalsIgnoreCase(searchRole)
+                || (clean.equals("FACULTY") && (searchRole.equals("COURSE_COORDINATOR") || searchRole.equals("CC")))
+                || (clean.equals("COURSE_COORDINATOR") && (searchRole.equals("FACULTY") || searchRole.equals("CC")))
+                || (clean.equals("PROGRAMME_COORDINATOR") && (searchRole.equals("COORDINATOR") || searchRole.equals("PC") || searchRole.equals("COURSE_COORDINATOR") || searchRole.equals("FACULTY")))
+                || (clean.equals("HOD") && (searchRole.equals("COURSE_COORDINATOR") || searchRole.equals("FACULTY")));
     }
 
     // --- Programmes ---
