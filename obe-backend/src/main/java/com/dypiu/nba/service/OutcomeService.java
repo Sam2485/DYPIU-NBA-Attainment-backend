@@ -151,10 +151,13 @@ public class OutcomeService {
         CurrentUserScope scope = getScope();
         if (scope == null || scope.isIqac()) return;
         if (scope.isHod()) {
-            String requiredDeptId = scope.getRequiredDepartmentId();
-            if (departmentId != null && !departmentId.equals(requiredDeptId)) {
+            if (departmentId != null && !currentUserScopeService.isHodAuthorizedForDepartment(scope, departmentId)) {
                 throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Access denied: Resource is outside your assigned department scope.");
             }
+            if (departmentId == null) {
+                scope.getRequiredDepartmentId();
+            }
+            return;
         }
         if (scope.isProgrammeCoordinator()) {
             if (scope.hasDepartmentScope()) {
