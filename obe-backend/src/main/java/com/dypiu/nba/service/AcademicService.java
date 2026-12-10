@@ -2361,27 +2361,15 @@ public class AcademicService {
             departmentRepository.findById(finalProg.getDepartmentId()).ifPresent(d -> finalProg.setDepartmentName(d.getName()));
         }
 
-        // Bidirectionally synchronize user record if coordinator assigned
-        String coordEmail = finalProg.getCoordinatorEmail();
-        if (coordEmail != null && !coordEmail.isBlank()) {
-            Optional<User> userOpt = userRepository.findByEmail(coordEmail.trim());
-            if (userOpt.isEmpty()) {
-                userOpt = userRepository.findByUsername(coordEmail.trim());
-            }
-            if (userOpt.isPresent()) {
-                User user = userOpt.get();
-                user.setMasterProgrammeId(finalProg.getId());
-                user.setProgramme(finalProg.getName());
-                if (finalProg.getDepartmentId() != null) {
-                    user.setDepartmentId(finalProg.getDepartmentId());
-                }
-                if (user.getRole() == UserRole.FACULTY) {
-                    user.setRole(UserRole.PROGRAMME_COORDINATOR);
-                }
-                userRepository.save(user);
-                log.debug("[AcademicService] Synchronized user " + user.getEmail() + " as PC for programme " + finalProg.getName());
-            }
-        }
+        // Bidirectionally synchronize user record and organizational assignment if coordinator assigned
+        syncProgrammeCoordinatorAssignment(
+                finalProg.getCoordinatorEmail(),
+                null,
+                finalProg.getId(),
+                finalProg.getName(),
+                finalProg.getDepartmentId(),
+                schoolId
+        );
 
         boolean isNewProg = (finalProg.getId() == null || !masterProgrammeRepository.existsByIdAndDeletedAtIsNull(finalProg.getId()));
         MasterProgramme saved = masterProgrammeRepository.save(finalProg);
@@ -2921,6 +2909,23 @@ public class AcademicService {
         if (batch.getProgrammeCode() != null) targetBatch.setProgrammeCode(batch.getProgrammeCode());
 
         ProgrammeBatch saved = programmeBatchRepository.save(targetBatch);
+        if ((saved.getCoordinatorEmail() != null && !saved.getCoordinatorEmail().isBlank()) || saved.getCoordinatorId() != null) {
+            MasterProgramme prog = saved.getMasterProgrammeId() != null
+                    ? masterProgrammeRepository.findByIdAndDeletedAtIsNull(saved.getMasterProgrammeId()).orElse(null)
+                    : null;
+            String deptId = prog != null ? prog.getDepartmentId() : null;
+            String schoolId = deptId != null
+                    ? departmentRepository.findById(deptId).map(Department::getSchoolId).orElse(null)
+                    : null;
+            syncProgrammeCoordinatorAssignment(
+                    saved.getCoordinatorEmail(),
+                    saved.getCoordinatorId(),
+                    saved.getMasterProgrammeId(),
+                    prog != null ? prog.getName() : saved.getProgrammeName(),
+                    deptId,
+                    schoolId
+            );
+        }
         if (auditLogService != null) {
             auditLogService.recordSuccess(isNewBatch ? com.dypiu.nba.audit.AuditAction.CREATE : com.dypiu.nba.audit.AuditAction.UPDATE, com.dypiu.nba.audit.ResourceType.PROGRAMME_BATCH, saved.getId(), null, "ACTIVE", isNewBatch ? "Created ProgrammeBatch" : "Updated ProgrammeBatch", java.util.Map.of("name", saved.getName() != null ? saved.getName() : ""));
         }
@@ -3902,46 +3907,10 @@ public class AcademicService {
                 saveProgramme(p);
 
                 // Synchronize coordinator user's organizational scope
-                if (email != null && !email.isBlank()) {
-                    String cleanEmail = email.trim();
-                    userRepository.findByUsernameIgnoreCaseOrEmailIgnoreCase(cleanEmail, cleanEmail)
-                            .or(() -> userRepository.findByEmail(cleanEmail))
-                            .ifPresent(u -> {
-                                boolean userUpdated = false;
-                                if (u.getMasterProgrammeId() == null || u.getMasterProgrammeId().isBlank()) {
-                                    u.setMasterProgrammeId(progId);
-                                    userUpdated = true;
-                                }
-                                List<String> roleList = new ArrayList<>(u.getRoleList());
-                                if (!roleList.contains("PROGRAMME_COORDINATOR") && !roleList.contains("PC")) {
-                                    roleList.add("PROGRAMME_COORDINATOR");
-                                    u.setRoleList(roleList);
-                                    userUpdated = true;
-                                }
-                                if (userUpdated) {
-                                    userRepository.save(u);
-                                }
-
-                                if (userOrganizationalAssignmentRepository != null) {
-                                    String schoolId = p.getDepartmentId() != null
-                                            ? departmentRepository.findById(p.getDepartmentId()).map(Department::getSchoolId).orElse(null)
-                                            : null;
-                                    List<com.dypiu.nba.entity.UserOrganizationalAssignment> existing =
-                                            userOrganizationalAssignmentRepository.findMatchingAssignments(u.getId(), "PROGRAMME_COORDINATOR", schoolId, p.getDepartmentId(), progId);
-                                    if (existing == null || existing.isEmpty()) {
-                                        com.dypiu.nba.entity.UserOrganizationalAssignment newAssign = com.dypiu.nba.entity.UserOrganizationalAssignment.builder()
-                                                .userId(u.getId())
-                                                .role("PROGRAMME_COORDINATOR")
-                                                .schoolId(schoolId)
-                                                .departmentId(p.getDepartmentId())
-                                                .masterProgrammeId(progId)
-                                                .isActive(true)
-                                                .build();
-                                        userOrganizationalAssignmentRepository.save(newAssign);
-                                    }
-                                }
-                            });
-                }
+                String schoolId = p.getDepartmentId() != null
+                        ? departmentRepository.findById(p.getDepartmentId()).map(Department::getSchoolId).orElse(null)
+                        : null;
+                syncProgrammeCoordinatorAssignment(email, null, progId, p.getName(), p.getDepartmentId(), schoolId);
             }
         }
         Map<String, Object> res = new LinkedHashMap<>();
@@ -3951,6 +3920,83 @@ public class AcademicService {
             auditLogService.recordSuccess(com.dypiu.nba.audit.AuditAction.ASSIGN_COORDINATOR, com.dypiu.nba.audit.ResourceType.MASTER_PROGRAMME, progId, null, null, "Assigned PC coordinator " + name, java.util.Map.of("coordinatorEmail", email != null ? email : ""));
         }
         return res;
+    }
+
+    private void syncProgrammeCoordinatorAssignment(
+            String coordEmail,
+            Long coordId,
+            String masterProgrammeId,
+            String programmeName,
+            String departmentId,
+            String schoolId) {
+        Optional<User> userOpt = Optional.empty();
+        if (coordEmail != null && !coordEmail.isBlank()) {
+            String cleanEmail = coordEmail.trim();
+            userOpt = userRepository.findByUsernameIgnoreCaseOrEmailIgnoreCase(cleanEmail, cleanEmail)
+                    .or(() -> userRepository.findByEmail(cleanEmail))
+                    .or(() -> userRepository.findByUsername(cleanEmail));
+        }
+        if (userOpt.isEmpty() && coordId != null) {
+            userOpt = userRepository.findById(coordId);
+        }
+        if (userOpt.isEmpty()) {
+            return;
+        }
+
+        User user = userOpt.get();
+        boolean userUpdated = false;
+        if (masterProgrammeId != null && (user.getMasterProgrammeId() == null || user.getMasterProgrammeId().isBlank())) {
+            user.setMasterProgrammeId(masterProgrammeId);
+            userUpdated = true;
+        }
+        if (programmeName != null && (user.getProgramme() == null || user.getProgramme().isBlank())) {
+            user.setProgramme(programmeName);
+            userUpdated = true;
+        }
+        if (departmentId != null && (user.getDepartmentId() == null || user.getDepartmentId().isBlank())) {
+            user.setDepartmentId(departmentId);
+            userUpdated = true;
+        }
+        if (schoolId != null && (user.getSchoolId() == null || user.getSchoolId().isBlank())) {
+            user.setSchoolId(schoolId);
+            userUpdated = true;
+        }
+        if (user.getRole() == UserRole.FACULTY) {
+            user.setRole(UserRole.PROGRAMME_COORDINATOR);
+            userUpdated = true;
+        }
+        List<String> explicit = user.getExplicitAssignedRoles();
+        if (!explicit.isEmpty() && explicit.stream().noneMatch(r -> "PROGRAMME_COORDINATOR".equalsIgnoreCase(r) || "PC".equalsIgnoreCase(r))) {
+            List<String> updatedRoles = new ArrayList<>(explicit);
+            updatedRoles.add("PROGRAMME_COORDINATOR");
+            user.setRoleList(updatedRoles);
+            userUpdated = true;
+        }
+        if (userUpdated) {
+            userRepository.save(user);
+        }
+
+        if (userOrganizationalAssignmentRepository != null) {
+            List<com.dypiu.nba.entity.UserOrganizationalAssignment> existing =
+                    userOrganizationalAssignmentRepository.findMatchingAssignments(
+                            user.getId(), "PROGRAMME_COORDINATOR", schoolId, departmentId, masterProgrammeId);
+            if (existing == null || existing.isEmpty()) {
+                userOrganizationalAssignmentRepository.save(com.dypiu.nba.entity.UserOrganizationalAssignment.builder()
+                        .userId(user.getId())
+                        .role("PROGRAMME_COORDINATOR")
+                        .schoolId(schoolId)
+                        .departmentId(departmentId)
+                        .masterProgrammeId(masterProgrammeId)
+                        .isActive(true)
+                        .build());
+            } else {
+                com.dypiu.nba.entity.UserOrganizationalAssignment match = existing.get(0);
+                if (!Boolean.TRUE.equals(match.getIsActive())) {
+                    match.setIsActive(true);
+                    userOrganizationalAssignmentRepository.save(match);
+                }
+            }
+        }
     }
 
     @Transactional
@@ -4846,4 +4892,5 @@ public class AcademicService {
         res.put("data", getCourseCoTargets(masterCourseId, null));
         return res;
     }
+
 }
