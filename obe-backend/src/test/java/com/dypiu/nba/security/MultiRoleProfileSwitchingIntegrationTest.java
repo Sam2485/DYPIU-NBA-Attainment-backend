@@ -273,4 +273,37 @@ public class MultiRoleProfileSwitchingIntegrationTest {
         long trusteeCount = response.getProfiles().stream().filter(p -> "TRUSTEE".equals(p.getRole())).count();
         assertEquals(1, trusteeCount, "TRUSTEE profile must not be duplicated");
     }
+
+    @Test
+    @DisplayName("Director of multiple schools via School.directorEmail discovers all schools")
+    void testMultiSchoolDirectorDiscovery() {
+        User multiDirector = userRepository.save(User.builder()
+                .username("multi_director")
+                .email("multi.director@dypiu.ac.in")
+                .name("Dr Multi Director")
+                .passwordHash("hashed")
+                .role(UserRole.DIRECTOR)
+                .schoolId(school.getId())
+                .isActive(true)
+                .build());
+
+        school.setDirectorEmail("multi.director@dypiu.ac.in");
+        schoolRepository.save(school);
+
+        School secondSchool = schoolRepository.save(School.builder()
+                .id("school-mgmt-test")
+                .name("School of Management")
+                .code("SOM")
+                .directorEmail("multi.director@dypiu.ac.in")
+                .build());
+
+        Principal principal = () -> multiDirector.getUsername();
+        UserRolesResponseDto response = authService.getAvailableRoles(principal);
+
+        assertNotNull(response);
+        long dirCount = response.getProfiles().stream().filter(p -> "DIRECTOR".equals(p.getRole())).count();
+        assertEquals(2, dirCount, "Should discover DIRECTOR profile for both schools");
+        assertTrue(response.getProfiles().stream().anyMatch(p -> school.getId().equals(p.getSchoolId())));
+        assertTrue(response.getProfiles().stream().anyMatch(p -> secondSchool.getId().equals(p.getSchoolId())));
+    }
 }
