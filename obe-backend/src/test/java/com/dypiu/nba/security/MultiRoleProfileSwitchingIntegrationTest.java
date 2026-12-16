@@ -306,4 +306,25 @@ public class MultiRoleProfileSwitchingIntegrationTest {
         assertTrue(response.getProfiles().stream().anyMatch(p -> school.getId().equals(p.getSchoolId())));
         assertTrue(response.getProfiles().stream().anyMatch(p -> secondSchool.getId().equals(p.getSchoolId())));
     }
+
+    @Test
+    @DisplayName("Switching to an unauthorized role or school is rejected with 403 Forbidden")
+    void testSwitchRoleRejectsUnauthorizedRoleOrScope() {
+        Principal principal = () -> testUser.getUsername();
+
+        // Unauthorized role (user is not IQAC)
+        SwitchRoleRequestDto unauthorizedRole = SwitchRoleRequestDto.builder()
+                .role("IQAC")
+                .build();
+        assertThrows(org.springframework.web.server.ResponseStatusException.class,
+                () -> authService.switchRole(unauthorizedRole, principal));
+
+        // Unauthorized school (user is HOD in school-eng-test, not school-999)
+        SwitchRoleRequestDto unauthorizedSchool = SwitchRoleRequestDto.builder()
+                .role("HOD")
+                .schoolId("school-999")
+                .build();
+        assertThrows(org.springframework.web.server.ResponseStatusException.class,
+                () -> authService.switchRole(unauthorizedSchool, principal));
+    }
 }

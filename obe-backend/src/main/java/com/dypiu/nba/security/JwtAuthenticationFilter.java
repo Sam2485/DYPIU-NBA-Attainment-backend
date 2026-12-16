@@ -42,12 +42,6 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                 String departmentId = tokenProvider.getDepartmentIdFromJwt(jwt);
                 String masterProgrammeId = tokenProvider.getMasterProgrammeIdFromJwt(jwt);
 
-                // Check optional header override
-                String headerRole = request.getHeader("X-Active-Role");
-                if (StringUtils.hasText(headerRole)) {
-                    activeRole = headerRole.trim();
-                }
-
                 UserDetails userDetails = userDetailsService.loadUserByUsername(username);
 
                 java.util.Collection<? extends org.springframework.security.core.GrantedAuthority> authorities;

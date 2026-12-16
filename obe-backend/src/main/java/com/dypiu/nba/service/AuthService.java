@@ -955,81 +955,49 @@ public class AuthService {
         }
 
         String targetRole = rawRole;
-        if ("FACULTY".equals(targetRole)) {
+        if ("FACULTY".equals(targetRole) || "CC".equals(targetRole)) {
             targetRole = "COURSE_COORDINATOR";
+        } else if ("PC".equals(targetRole)) {
+            targetRole = "PROGRAMME_COORDINATOR";
         }
 
-        List<com.dypiu.nba.entity.UserOrganizationalAssignment> orgAssignments =
-                userOrganizationalAssignmentRepository != null
-                        ? userOrganizationalAssignmentRepository.findByUserIdAndIsActiveTrue(user.getId())
-                        : Collections.emptyList();
+        String requestedSchoolId = request.getSchoolId() != null && !request.getSchoolId().isBlank() ? request.getSchoolId().trim() : null;
+        String requestedDeptId = request.getDepartmentId() != null && !request.getDepartmentId().isBlank() ? request.getDepartmentId().trim() : null;
+        String requestedProgId = request.getMasterProgrammeId() != null && !request.getMasterProgrammeId().isBlank() ? request.getMasterProgrammeId().trim() : null;
 
-        String schoolId = request.getSchoolId() != null && !request.getSchoolId().isBlank() ? request.getSchoolId().trim() : user.getSchoolId();
-        String departmentId = request.getDepartmentId() != null && !request.getDepartmentId().isBlank() ? request.getDepartmentId().trim() : null;
-        String masterProgrammeId = request.getMasterProgrammeId() != null && !request.getMasterProgrammeId().isBlank() ? request.getMasterProgrammeId().trim() : null;
+        UserRolesResponseDto availableRoles = getUserRolesAndProfiles(user);
+        List<UserProfileRoleDto> profiles = availableRoles != null && availableRoles.getProfiles() != null
+                ? availableRoles.getProfiles()
+                : Collections.emptyList();
 
-        // If specific assignment matches targetSchool and targetRole, use its scoped department/programme
-        if (!orgAssignments.isEmpty()) {
-            for (com.dypiu.nba.entity.UserOrganizationalAssignment a : orgAssignments) {
-                boolean matchRole = a.getRole() != null && (a.getRole().equalsIgnoreCase(targetRole)
-                        || ("COURSE_COORDINATOR".equalsIgnoreCase(targetRole) && "FACULTY".equalsIgnoreCase(a.getRole()))
-                        || ("FACULTY".equalsIgnoreCase(targetRole) && "COURSE_COORDINATOR".equalsIgnoreCase(a.getRole())));
-                boolean matchSchool = (schoolId == null && a.getSchoolId() == null)
-                        || (schoolId != null && schoolId.equalsIgnoreCase(a.getSchoolId()));
+        final String finalTargetRole = targetRole;
+        final boolean isInstitutionWide = "IQAC".equalsIgnoreCase(finalTargetRole) || "TRUSTEE".equalsIgnoreCase(finalTargetRole);
+        final boolean isSchoolWide = isInstitutionWide
+                || "DIRECTOR".equalsIgnoreCase(finalTargetRole)
+                || "SCHOOL_PROGRAMME_COORDINATOR".equalsIgnoreCase(finalTargetRole);
 
-                if (matchRole && matchSchool) {
-                    if (departmentId == null && a.getDepartmentId() != null) {
-                        departmentId = a.getDepartmentId();
-                    }
-                    if (masterProgrammeId == null && a.getMasterProgrammeId() != null) {
-                        masterProgrammeId = a.getMasterProgrammeId();
-                    }
-                    break;
-                }
-            }
-        }
+        UserProfileRoleDto matchedProfile = profiles.stream()
+                .filter(p -> p.getRole() != null && p.getRole().equalsIgnoreCase(finalTargetRole))
+                .filter(p -> isInstitutionWide || requestedSchoolId == null
+                        || (p.getSchoolId() != null && p.getSchoolId().equalsIgnoreCase(requestedSchoolId)))
+                .filter(p -> isSchoolWide || requestedDeptId == null || p.getDepartmentId() == null
+                        || p.getDepartmentId().equalsIgnoreCase(requestedDeptId))
+                .filter(p -> isSchoolWide || requestedProgId == null || p.getMasterProgrammeId() == null
+                        || p.getMasterProgrammeId().equalsIgnoreCase(requestedProgId))
+                .findFirst()
+                .orElseThrow(() -> new org.springframework.web.server.ResponseStatusException(
+                        org.springframework.http.HttpStatus.FORBIDDEN,
+                        "Access denied: You are not authorized to switch to the requested role or scope."
+                ));
 
-        // If DIRECTOR, IQAC, TRUSTEE, or SCHOOL_PROGRAMME_COORDINATOR, department and programme should be null to avoid cross-school bleed
-        if ("DIRECTOR".equalsIgnoreCase(targetRole) || "IQAC".equalsIgnoreCase(targetRole) || "TRUSTEE".equalsIgnoreCase(targetRole) || "SCHOOL_PROGRAMME_COORDINATOR".equalsIgnoreCase(targetRole)) {
-            departmentId = null;
-            masterProgrammeId = null;
-        }
-        if ("TRUSTEE".equalsIgnoreCase(targetRole) || "IQAC".equalsIgnoreCase(targetRole)) {
-            schoolId = null;
-        } else if (departmentId == null && schoolId != null && schoolId.equalsIgnoreCase(user.getSchoolId())) {
-            departmentId = user.getDepartmentId();
-            if (masterProgrammeId == null) {
-                masterProgrammeId = user.getMasterProgrammeId();
-            }
-        }
+        String schoolId = isInstitutionWide ? null : matchedProfile.getSchoolId();
+        String departmentId = isSchoolWide ? null : matchedProfile.getDepartmentId();
+        String masterProgrammeId = isSchoolWide ? null : matchedProfile.getMasterProgrammeId();
+        String programmeBatchId = request.getProgrammeBatchId() != null && !request.getProgrammeBatchId().isBlank()
+                ? request.getProgrammeBatchId().trim()
+                : matchedProfile.getProgrammeBatchId();
 
-        if (("PROGRAMME_COORDINATOR".equalsIgnoreCase(targetRole) || "PC".equalsIgnoreCase(targetRole)) && (masterProgrammeId == null || masterProgrammeId.isBlank())) {
-            if (user.getMasterProgrammeId() != null && !user.getMasterProgrammeId().isBlank()) {
-                masterProgrammeId = user.getMasterProgrammeId();
-            } else if (user.getEmail() != null) {
-                List<com.dypiu.nba.entity.ProgrammeBatch> batches = programmeBatchRepository.findByCoordinatorEmailIgnoreCase(user.getEmail());
-                if (batches != null && !batches.isEmpty()) {
-                    for (com.dypiu.nba.entity.ProgrammeBatch b : batches) {
-                        if (b.getMasterProgrammeId() != null && !b.getMasterProgrammeId().isBlank()) {
-                            masterProgrammeId = b.getMasterProgrammeId();
-                            break;
-                        }
-                    }
-                }
-                if (masterProgrammeId == null || masterProgrammeId.isBlank()) {
-                    List<com.dypiu.nba.entity.MasterProgramme> progs = masterProgrammeRepository.findAll();
-                    for (com.dypiu.nba.entity.MasterProgramme p : progs) {
-                        if (p.getDeletedAt() == null && p.getCoordinatorEmail() != null && p.getCoordinatorEmail().trim().equalsIgnoreCase(user.getEmail().trim())) {
-                            masterProgrammeId = p.getId();
-                            if (departmentId == null) departmentId = p.getDepartmentId();
-                            break;
-                        }
-                    }
-                }
-            }
-        }
-
-        String accessToken = tokenProvider.generateTokenForUser(user.getUsername(), targetRole, schoolId, departmentId, masterProgrammeId);
+        String accessToken = tokenProvider.generateTokenForUser(user.getUsername(), matchedProfile.getRole(), schoolId, departmentId, masterProgrammeId);
         String refreshToken = tokenProvider.generateRefreshToken(user.getUsername());
 
         return AuthResponse.builder()
@@ -1038,7 +1006,7 @@ public class AuthService {
                 .refreshToken(refreshToken)
                 .tokenType("Bearer")
                 .expiresIn(tokenProvider.getJwtExpirationInMs())
-                .user(buildEnrichedAuthUserDto(user, targetRole, schoolId, departmentId, masterProgrammeId, request.getProgrammeBatchId()))
+                .user(buildEnrichedAuthUserDto(user, matchedProfile.getRole(), schoolId, departmentId, masterProgrammeId, programmeBatchId))
                 .build();
     }
 
