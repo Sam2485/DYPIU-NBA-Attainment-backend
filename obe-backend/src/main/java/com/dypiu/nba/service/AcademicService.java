@@ -1516,17 +1516,9 @@ public class AcademicService {
         }
         log.debug("[AcademicService] Saved department with id: " + saved.getId());
 
-        // Sync department info to HOD user if hodEmail or hod name matches
+        // Sync department and organizational assignment to HOD user
         if (saved.getHodEmail() != null && !saved.getHodEmail().isBlank()) {
-            userRepository.findByEmail(saved.getHodEmail()).ifPresent(user -> {
-                user.setDepartment(saved.getName());
-                user.setDepartmentId(saved.getId());
-                if (saved.getSchoolId() != null) {
-                    user.setSchoolId(saved.getSchoolId());
-                }
-                userRepository.save(user);
-                log.debug("[AcademicService] Updated HOD user (" + user.getEmail() + ") department to: " + saved.getName());
-            });
+            syncHodAssignment(saved.getHodEmail(), saved.getId(), saved.getName(), saved.getSchoolId());
         }
         return saved;
     }
@@ -3954,6 +3946,83 @@ public class AcademicService {
         return res;
     }
 
+    private Optional<User> findUserByEmailOrUsername(String identifier) {
+        if (identifier == null || identifier.isBlank()) {
+            return Optional.empty();
+        }
+        String clean = identifier.trim();
+        return userRepository.findByUsernameIgnoreCaseOrEmailIgnoreCase(clean, clean)
+                .or(() -> userRepository.findByEmail(clean))
+                .or(() -> userRepository.findByUsername(clean));
+    }
+
+    private void upsertOrganizationalAssignment(
+            Long userId,
+            String role,
+            String schoolId,
+            String departmentId,
+            String masterProgrammeId) {
+        if (userOrganizationalAssignmentRepository == null || userId == null) {
+            return;
+        }
+        List<com.dypiu.nba.entity.UserOrganizationalAssignment> existing =
+                userOrganizationalAssignmentRepository.findMatchingAssignments(
+                        userId, role, schoolId, departmentId, masterProgrammeId);
+        if (existing == null || existing.isEmpty()) {
+            userOrganizationalAssignmentRepository.save(com.dypiu.nba.entity.UserOrganizationalAssignment.builder()
+                    .userId(userId)
+                    .role(role)
+                    .schoolId(schoolId)
+                    .departmentId(departmentId)
+                    .masterProgrammeId(masterProgrammeId)
+                    .isActive(true)
+                    .build());
+        } else {
+            com.dypiu.nba.entity.UserOrganizationalAssignment match = existing.get(0);
+            if (!Boolean.TRUE.equals(match.getIsActive())) {
+                match.setIsActive(true);
+                userOrganizationalAssignmentRepository.save(match);
+            }
+        }
+    }
+
+    private void syncHodAssignment(
+            String hodEmail,
+            String departmentId,
+            String departmentName,
+            String schoolId) {
+        Optional<User> userOpt = findUserByEmailOrUsername(hodEmail);
+        if (userOpt.isEmpty()) {
+            return;
+        }
+
+        User user = userOpt.get();
+        boolean userUpdated = false;
+        if (departmentId != null && (user.getDepartmentId() == null || user.getDepartmentId().isBlank())) {
+            user.setDepartmentId(departmentId);
+            userUpdated = true;
+        }
+        if (departmentName != null && (user.getDepartment() == null || user.getDepartment().isBlank())) {
+            user.setDepartment(departmentName);
+            userUpdated = true;
+        }
+        if (schoolId != null && (user.getSchoolId() == null || user.getSchoolId().isBlank())) {
+            user.setSchoolId(schoolId);
+            userUpdated = true;
+        }
+        List<String> explicit = user.getExplicitAssignedRoles();
+        if (!explicit.isEmpty() && explicit.stream().noneMatch(r -> "HOD".equalsIgnoreCase(r))) {
+            List<String> updatedRoles = new ArrayList<>(explicit);
+            updatedRoles.add("HOD");
+            user.setRoleList(updatedRoles);
+            userUpdated = true;
+        }
+        if (userUpdated) {
+            userRepository.save(user);
+        }
+        upsertOrganizationalAssignment(user.getId(), "HOD", schoolId, departmentId, null);
+    }
+
     private void syncProgrammeCoordinatorAssignment(
             String coordEmail,
             Long coordId,
@@ -3961,13 +4030,7 @@ public class AcademicService {
             String programmeName,
             String departmentId,
             String schoolId) {
-        Optional<User> userOpt = Optional.empty();
-        if (coordEmail != null && !coordEmail.isBlank()) {
-            String cleanEmail = coordEmail.trim();
-            userOpt = userRepository.findByUsernameIgnoreCaseOrEmailIgnoreCase(cleanEmail, cleanEmail)
-                    .or(() -> userRepository.findByEmail(cleanEmail))
-                    .or(() -> userRepository.findByUsername(cleanEmail));
-        }
+        Optional<User> userOpt = findUserByEmailOrUsername(coordEmail);
         if (userOpt.isEmpty() && coordId != null) {
             userOpt = userRepository.findById(coordId);
         }
@@ -4007,28 +4070,7 @@ public class AcademicService {
         if (userUpdated) {
             userRepository.save(user);
         }
-
-        if (userOrganizationalAssignmentRepository != null) {
-            List<com.dypiu.nba.entity.UserOrganizationalAssignment> existing =
-                    userOrganizationalAssignmentRepository.findMatchingAssignments(
-                            user.getId(), "PROGRAMME_COORDINATOR", schoolId, departmentId, masterProgrammeId);
-            if (existing == null || existing.isEmpty()) {
-                userOrganizationalAssignmentRepository.save(com.dypiu.nba.entity.UserOrganizationalAssignment.builder()
-                        .userId(user.getId())
-                        .role("PROGRAMME_COORDINATOR")
-                        .schoolId(schoolId)
-                        .departmentId(departmentId)
-                        .masterProgrammeId(masterProgrammeId)
-                        .isActive(true)
-                        .build());
-            } else {
-                com.dypiu.nba.entity.UserOrganizationalAssignment match = existing.get(0);
-                if (!Boolean.TRUE.equals(match.getIsActive())) {
-                    match.setIsActive(true);
-                    userOrganizationalAssignmentRepository.save(match);
-                }
-            }
-        }
+        upsertOrganizationalAssignment(user.getId(), "PROGRAMME_COORDINATOR", schoolId, departmentId, masterProgrammeId);
     }
 
     @Transactional

@@ -69,35 +69,30 @@ public class ApprovalService {
 
     private void resolveMissingScopeFields(ApprovalRequest req) {
         if (req == null) return;
+        String batchCourseId = req.getProgrammeBatchCourseId();
+        if (batchCourseId != null && !batchCourseId.isBlank()) {
+            programmeBatchCourseRepository.findById(batchCourseId).ifPresent(off -> {
+                if ((req.getProgrammeBatchId() == null || req.getProgrammeBatchId().isBlank()) && off.getProgrammeBatchId() != null) {
+                    req.setProgrammeBatchId(off.getProgrammeBatchId());
+                }
+            });
+        }
+        if ((req.getMasterProgrammeId() == null || req.getMasterProgrammeId().isBlank())
+                && req.getProgrammeBatchId() != null && !req.getProgrammeBatchId().isBlank()) {
+            programmeBatchRepository.findById(req.getProgrammeBatchId()).ifPresent(batch -> {
+                if (batch.getMasterProgrammeId() != null) {
+                    req.setMasterProgrammeId(batch.getMasterProgrammeId());
+                }
+            });
+        }
         if (req.getSchoolId() == null || req.getDepartmentId() == null) {
-            String progId = req.getMasterProgrammeId() != null ? req.getMasterProgrammeId() : req.getMasterProgrammeId();
-            String batchCourseId = req.getProgrammeBatchCourseId() != null ? req.getProgrammeBatchCourseId() : req.getProgrammeBatchCourseId();
-            String masterCourseId = req.getMasterCourseId() != null ? req.getMasterCourseId() : req.getMasterCourseId();
-
+            String progId = req.getMasterProgrammeId();
             if (progId != null && !progId.isBlank()) {
                 masterProgrammeRepository.findById(progId).ifPresent(p -> {
                     if (req.getDepartmentId() == null) req.setDepartmentId(p.getDepartmentId());
                     if (p.getDepartmentId() != null) {
                         departmentRepository.findById(p.getDepartmentId()).ifPresent(d -> {
                             if (req.getSchoolId() == null) req.setSchoolId(d.getSchoolId());
-                        });
-                    }
-                });
-            } else if (batchCourseId != null && !batchCourseId.isBlank()) {
-                programmeBatchCourseRepository.findById(batchCourseId).ifPresent(off -> {
-                    if (off.getProgrammeBatchId() != null) {
-                        programmeBatchRepository.findById(off.getProgrammeBatchId()).ifPresent(batch -> {
-                            if (req.getMasterProgrammeId() == null) req.setMasterProgrammeId(batch.getMasterProgrammeId());
-                            if (batch.getMasterProgrammeId() != null) {
-                                masterProgrammeRepository.findById(batch.getMasterProgrammeId()).ifPresent(p -> {
-                                    if (req.getDepartmentId() == null) req.setDepartmentId(p.getDepartmentId());
-                                    if (p.getDepartmentId() != null) {
-                                        departmentRepository.findById(p.getDepartmentId()).ifPresent(d -> {
-                                            if (req.getSchoolId() == null) req.setSchoolId(d.getSchoolId());
-                                        });
-                                    }
-                                });
-                            }
                         });
                     }
                 });
@@ -143,15 +138,11 @@ public class ApprovalService {
                 throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Access denied: Approval request is not associated with any Programme Batch.");
             }
         } else if (scope.isFaculty()) {
-            String batchCourseId = req.getProgrammeBatchCourseId() != null ? req.getProgrammeBatchCourseId() : req.getProgrammeBatchCourseId();
-            if (batchCourseId != null) {
+            String batchCourseId = req.getProgrammeBatchCourseId();
+            if (batchCourseId != null && !batchCourseId.isBlank()) {
                 ProgrammeBatchCourse off = programmeBatchCourseRepository.findById(batchCourseId).orElse(null);
-                if (off != null) {
-                    boolean isCoord = (off.getCourseCoordinatorId() != null && off.getCourseCoordinatorId().equals(scope.getUserId()));
-                    boolean assigned = isCoord || (off.getAssignedFaculty() != null && (off.getAssignedFaculty().contains(scope.getEmail()) || off.getAssignedFaculty().contains(scope.getName())));
-                    if (!assigned) {
-                        throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Access denied: You are not assigned to this course offering.");
-                    }
+                if (off != null && !isCourseCoordinatorAssignedToOffering(off, scope)) {
+                    throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Access denied: You are not assigned to this course offering.");
                 }
             } else {
                 throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Access denied: Faculty members can only access their assigned course offerings.");
@@ -903,15 +894,54 @@ public class ApprovalService {
         return approvalRequestRepository.findByStatus(ApprovalStatus.PENDING);
     }
 
+    private boolean matchesIdentity(String candidate, CurrentUserScope scope) {
+        if (candidate == null || candidate.isBlank() || scope == null) return false;
+        String clean = candidate.trim();
+        return (scope.getEmail() != null && !scope.getEmail().isBlank() && clean.equalsIgnoreCase(scope.getEmail().trim()))
+                || (scope.getUsername() != null && !scope.getUsername().isBlank() && clean.equalsIgnoreCase(scope.getUsername().trim()))
+                || (scope.getName() != null && !scope.getName().isBlank() && clean.equalsIgnoreCase(scope.getName().trim()));
+    }
+
+    private boolean isCourseCoordinatorAssignedToOffering(ProgrammeBatchCourse off, CurrentUserScope scope) {
+        if (off == null || scope == null) return false;
+        if (off.getCourseCoordinatorId() != null && scope.getUserId() != null && Objects.equals(off.getCourseCoordinatorId(), scope.getUserId())) {
+            return true;
+        }
+        String coordEmail = off.getCourseCoordinatorEmail() != null ? off.getCourseCoordinatorEmail() : off.getCoordinatorEmail();
+        if (matchesIdentity(coordEmail, scope) || matchesIdentity(off.getCourseCoordinatorName(), scope)) {
+            return true;
+        }
+        if (off.getAssignedFaculty() != null && !off.getAssignedFaculty().isBlank()) {
+            String faculty = off.getAssignedFaculty().toLowerCase();
+            return (scope.getEmail() != null && !scope.getEmail().isBlank() && faculty.contains(scope.getEmail().trim().toLowerCase()))
+                    || (scope.getName() != null && !scope.getName().isBlank() && faculty.contains(scope.getName().trim().toLowerCase()))
+                    || (scope.getUsername() != null && !scope.getUsername().isBlank() && faculty.contains(scope.getUsername().trim().toLowerCase()));
+        }
+        return false;
+    }
+
     public boolean isProgrammeCoordinatorAssignedToBatch(ProgrammeBatch batch, CurrentUserScope scope) {
         if (batch == null || scope == null) return false;
+        MasterProgramme prog = batch.getMasterProgrammeId() != null
+                ? masterProgrammeRepository.findById(batch.getMasterProgrammeId()).orElse(null)
+                : null;
+        if (scope.hasSchoolScope() && prog != null && prog.getDepartmentId() != null) {
+            Department dept = departmentRepository.findById(prog.getDepartmentId()).orElse(null);
+            if (dept != null && dept.getSchoolId() != null && !dept.getSchoolId().equalsIgnoreCase(scope.getSchoolId())) {
+                return false;
+            }
+        }
         if (scope.getUserId() != null && batch.getCoordinatorId() != null && Objects.equals(batch.getCoordinatorId(), scope.getUserId())) {
             return true;
         }
-        if (scope.getEmail() != null && !scope.getEmail().isBlank() && batch.getCoordinatorEmail() != null && !batch.getCoordinatorEmail().isBlank()) {
-            return batch.getCoordinatorEmail().trim().equalsIgnoreCase(scope.getEmail().trim());
+        if (matchesIdentity(batch.getCoordinatorEmail(), scope)) {
+            return true;
         }
-        return false;
+        if (scope.getMasterProgrammeId() != null && !scope.getMasterProgrammeId().isBlank()
+                && Objects.equals(batch.getMasterProgrammeId(), scope.getMasterProgrammeId())) {
+            return true;
+        }
+        return prog != null && matchesIdentity(prog.getCoordinatorEmail(), scope);
     }
 
     public void enforceProgrammeBatchScope(ProgrammeBatch batch) {
