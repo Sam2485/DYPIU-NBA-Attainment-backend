@@ -287,6 +287,21 @@ public class AtrService {
         }
     }
 
+    private void enforceSemesterCompletedForCourseAtr(String offeringId) {
+        if (offeringId == null || offeringId.isBlank()) return;
+        ProgrammeBatchCourse offering = programmeBatchCourseRepository.findById(offeringId).orElse(null);
+        if (offering == null) return;
+        boolean offeringCompleted = "COMPLETED".equalsIgnoreCase(offering.getStatus());
+        if (!offeringCompleted && offering.getProgrammeBatchId() != null) {
+            ProgrammeBatch batch = programmeBatchRepository.findById(offering.getProgrammeBatchId()).orElse(null);
+            offeringCompleted = batch != null && "COMPLETED".equalsIgnoreCase(batch.getStatus());
+        }
+        if (!offeringCompleted) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "Course ATR is locked until Semester " + (offering.getSemester() != null ? offering.getSemester() : "") + " is marked completed.");
+        }
+    }
+
     // --- Course ATR Support ---
 
     @Transactional(readOnly = true)
@@ -313,6 +328,7 @@ public class AtrService {
         if (targetOfferingId != null && !targetOfferingId.isBlank()) {
             enforceCourseOrOfferingScope(targetOfferingId);
             enforceOfferingEditability(targetOfferingId);
+            enforceSemesterCompletedForCourseAtr(targetOfferingId);
             if (approvalService != null) {
                 approvalService.resetToDraftOnModification(ApprovalType.COURSE_ATR, targetOfferingId, null);
             }

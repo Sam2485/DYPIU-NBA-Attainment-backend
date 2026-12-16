@@ -1360,7 +1360,9 @@ public class OutcomeService {
         String targetKey = "target-" + (batchId != null ? batchId : masterProgId);
         ApprovalRequest req = approvalRequestRepository.findAll().stream()
                 .filter(a -> a.getType() == ApprovalType.PO_PSO_TARGETS &&
-                        (targetKey.equalsIgnoreCase(a.getResourceId()) || (batchId != null && batchId.equalsIgnoreCase(a.getProgrammeBatchId())) || (masterProgId != null && masterProgId.equalsIgnoreCase(a.getMasterProgrammeId()))))
+                        (targetKey.equalsIgnoreCase(a.getResourceId())
+                                || (batchId != null && batchId.equalsIgnoreCase(a.getProgrammeBatchId()))
+                                || (batchId == null && masterProgId != null && masterProgId.equalsIgnoreCase(a.getMasterProgrammeId()))))
                 .max((a, b) -> {
                     ZonedDateTime ta = a.getUpdatedAt() != null ? a.getUpdatedAt() : (a.getApprovedAt() != null ? a.getApprovedAt() : (a.getSubmittedAt() != null ? a.getSubmittedAt() : a.getCreatedAt()));
                     ZonedDateTime tb = b.getUpdatedAt() != null ? b.getUpdatedAt() : (b.getApprovedAt() != null ? b.getApprovedAt() : (b.getSubmittedAt() != null ? b.getSubmittedAt() : b.getCreatedAt()));

@@ -478,6 +478,20 @@ public class ApprovalService {
         }
 
         String batchCourseId = request.getProgrammeBatchCourseId() != null ? request.getProgrammeBatchCourseId() : request.getResourceId();
+        if (request.getType() == ApprovalType.COURSE_ATR && batchCourseId != null && !batchCourseId.isBlank()) {
+            ProgrammeBatchCourse off = programmeBatchCourseRepository.findById(batchCourseId).orElse(null);
+            if (off != null) {
+                boolean semCompleted = "COMPLETED".equalsIgnoreCase(off.getStatus());
+                if (!semCompleted && off.getProgrammeBatchId() != null) {
+                    ProgrammeBatch batch = programmeBatchRepository.findById(off.getProgrammeBatchId()).orElse(null);
+                    semCompleted = batch != null && "COMPLETED".equalsIgnoreCase(batch.getStatus());
+                }
+                if (!semCompleted) {
+                    throw new ResponseStatusException(HttpStatus.CONFLICT,
+                            "Course ATR cannot be submitted until Semester " + (off.getSemester() != null ? off.getSemester() : "") + " is marked completed.");
+                }
+            }
+        }
 
         // 1. Check for existing approval requests for this batch-course/resource in the same category
         List<ApprovalRequest> existingRequests = approvalRequestRepository.findAll().stream()
@@ -569,10 +583,8 @@ public class ApprovalService {
                 .build());
 
         if (updated.getType() == ApprovalType.PROGRAMME_ATR) {
-            String targetBatchId = updated.getProgrammeBatchId() != null ? updated.getProgrammeBatchId() : updated.getResourceId();
-            if (targetBatchId != null) {
-                targetBatchId = targetBatchId.replace("prog-atr-", "").replace("programme-atr-", "").replace("prog_atr-", "").replace("prog_atr_", "").replace("prog-atr", "").replace("programme-atr", "");
-                final String batchIdFinal = targetBatchId;
+            String batchIdFinal = resolveProgrammeAtrBatchId(updated);
+            if (batchIdFinal != null && !batchIdFinal.isBlank()) {
                 programmeAtrRepository.findByProgrammeBatchId(batchIdFinal).ifPresent(patr -> {
                     patr.setStatus(com.dypiu.nba.entity.ProgrammeAtrStatus.APPROVED);
                     patr.setVerifiedBy(actor.actorName());
@@ -623,9 +635,34 @@ public class ApprovalService {
                 .comments(remarks)
                 .build());
 
+        if (updated.getType() == ApprovalType.PROGRAMME_ATR) {
+            String batchIdFinal = resolveProgrammeAtrBatchId(updated);
+            if (batchIdFinal != null && !batchIdFinal.isBlank()) {
+                programmeAtrRepository.findByProgrammeBatchId(batchIdFinal).ifPresent(patr -> {
+                    patr.setStatus(com.dypiu.nba.entity.ProgrammeAtrStatus.REVISION_REQUESTED);
+                    patr.setVerificationComments(remarks);
+                    patr.setVerifiedBy(actor.actorName());
+                    programmeAtrRepository.save(patr);
+                });
+            }
+        }
+
         sendWorkflowNotification(updated, "REVISION_REQUESTED", remarks, actor.actorName());
 
         return updated;
+    }
+
+    private String resolveProgrammeAtrBatchId(ApprovalRequest req) {
+        if (req == null) return null;
+        String targetBatchId = req.getProgrammeBatchId() != null ? req.getProgrammeBatchId() : req.getResourceId();
+        if (targetBatchId == null) return null;
+        return targetBatchId
+                .replace("prog-atr-", "")
+                .replace("programme-atr-", "")
+                .replace("prog_atr-", "")
+                .replace("prog_atr_", "")
+                .replace("prog-atr", "")
+                .replace("programme-atr", "");
     }
 
     private User resolveSubmitterUser(ApprovalRequest req) {
