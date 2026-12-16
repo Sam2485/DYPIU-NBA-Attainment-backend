@@ -2871,6 +2871,27 @@ public class AcademicService {
             batch.setDurationYears(batch.getEndYear() - batch.getStartYear());
         }
 
+        String effectiveProgId = batch.getMasterProgrammeId();
+        if ((effectiveProgId == null || effectiveProgId.isBlank()) && batch.getId() != null && !batch.getId().isBlank()) {
+            effectiveProgId = programmeBatchRepository.findById(batch.getId())
+                    .map(ProgrammeBatch::getMasterProgrammeId)
+                    .orElse(null);
+        }
+        if (effectiveProgId != null && !effectiveProgId.isBlank()) {
+            MasterProgramme mp = masterProgrammeRepository.findByIdAndDeletedAtIsNull(effectiveProgId).orElse(null);
+            if (mp != null && mp.getDurationYears() != null && mp.getDurationYears() > 0) {
+                int progDuration = mp.getDurationYears();
+                if (batch.getDurationYears() != null && !Objects.equals(batch.getDurationYears(), progDuration)) {
+                    throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                            "Batch duration (" + batch.getDurationYears() + " years) must match the master programme duration (" + progDuration + " years).");
+                }
+                if (batch.getStartYear() != null && batch.getEndYear() == null) {
+                    batch.setEndYear(batch.getStartYear() + progDuration);
+                }
+                batch.setDurationYears(progDuration);
+            }
+        }
+
         // Active start_year uniqueness check
         if (batch.getMasterProgrammeId() != null && batch.getStartYear() != null) {
             String currentId = batch.getId();
