@@ -2760,7 +2760,7 @@ public class AcademicService {
         if (courseCoordinatorEmail != null && !courseCoordinatorEmail.isBlank()) {
             String cleanEmail = courseCoordinatorEmail.trim().toLowerCase();
 
-            // 1. Batches where user is course coordinator / faculty on allocated courses
+            // Only batches where the user has assigned courses (unique per programmeBatchId)
             List<ProgrammeBatchCourse> assignedCourses = getProgrammeBatchCoursesByCoordinatorEmail(cleanEmail, null);
             if (assignedCourses != null) {
                 assignedCourses.stream()
@@ -2768,33 +2768,6 @@ public class AcademicService {
                         .filter(id -> id != null && !id.isBlank())
                         .forEach(programmeBatchIds::add);
             }
-
-            // 2. Batches where user is directly assigned as the Programme Batch Coordinator
-            List<ProgrammeBatch> directBatches = programmeBatchRepository.findByCoordinatorEmailIgnoreCaseAndDeletedAtIsNull(cleanEmail);
-            if (directBatches != null) {
-                directBatches.stream()
-                        .map(ProgrammeBatch::getId)
-                        .filter(id -> id != null && !id.isBlank())
-                        .forEach(programmeBatchIds::add);
-            }
-
-            // 3. Batches linked via User ID or Master Programme assignment
-            userRepository.findByEmailIgnoreCase(cleanEmail)
-                    .or(() -> userRepository.findByUsernameIgnoreCase(cleanEmail))
-                    .ifPresent(u -> {
-                        if (u.getId() != null) {
-                            List<ProgrammeBatch> byId = programmeBatchRepository.findByCoordinatorIdAndDeletedAtIsNull(u.getId());
-                            if (byId != null) {
-                                byId.stream().map(ProgrammeBatch::getId).filter(Objects::nonNull).forEach(programmeBatchIds::add);
-                            }
-                        }
-                        if (u.getMasterProgrammeId() != null && !u.getMasterProgrammeId().isBlank()) {
-                            List<ProgrammeBatch> byProg = programmeBatchRepository.findByMasterProgrammeIdAndDeletedAtIsNull(u.getMasterProgrammeId());
-                            if (byProg != null) {
-                                byProg.stream().map(ProgrammeBatch::getId).filter(Objects::nonNull).forEach(programmeBatchIds::add);
-                            }
-                        }
-                    });
         }
 
         if (programmeBatchIds.isEmpty()) {
