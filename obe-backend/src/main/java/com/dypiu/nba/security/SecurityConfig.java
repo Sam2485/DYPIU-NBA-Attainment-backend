@@ -62,6 +62,9 @@ public class SecurityConfig {
             )
             .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
             .authorizeHttpRequests(auth -> auth
+                // Protected auth profile/role-switching endpoints
+                .requestMatchers("/auth/roles", "/auth/profiles", "/auth/switch-role",
+                        "/api/v1/auth/roles", "/api/v1/auth/profiles", "/api/v1/auth/switch-role").authenticated()
                 // Public endpoints: Auth flows, basic uptime healthcheck, and WebSocket upgrade handshake
                 .requestMatchers("/auth/**", "/api/v1/auth/**").permitAll()
                 .requestMatchers(HttpMethod.GET, "/health", "/actuator/health", "/actuator/info").permitAll()
@@ -82,7 +85,7 @@ public class SecurityConfig {
         return http.build();
     }
 
-    @org.springframework.beans.factory.annotation.Value("${app.cors.allowed-origins:*}")
+    @org.springframework.beans.factory.annotation.Value("${app.cors.allowed-origins:http://localhost:5173,http://localhost:3000,http://127.0.0.1:5173}")
     private String allowedOrigins;
 
     @Bean
@@ -95,13 +98,14 @@ public class SecurityConfig {
 
         if (origins.isEmpty() || origins.contains("*") || allowedOrigins.equals("*")) {
             configuration.setAllowedOriginPatterns(List.of("*"));
+            configuration.setAllowCredentials(false);
         } else {
             configuration.setAllowedOriginPatterns(origins);
+            configuration.setAllowCredentials(true);
         }
         configuration.setAllowedMethods(Arrays.asList("GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"));
         configuration.setAllowedHeaders(List.of("*"));
         configuration.setExposedHeaders(List.of("Authorization", "Content-Disposition", "Content-Type"));
-        configuration.setAllowCredentials(true);
         configuration.setMaxAge(3600L); // Cache CORS preflight for 1 hour
 
         UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
