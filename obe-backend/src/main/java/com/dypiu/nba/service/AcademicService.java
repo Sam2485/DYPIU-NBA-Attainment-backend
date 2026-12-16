@@ -1607,12 +1607,21 @@ public class AcademicService {
         } else if (scope != null && scope.isHod()) {
             String schoolId = scope.getRequiredSchoolId();
             String deptId = scope.getRequiredDepartmentId();
+            String normalizedRole = role != null ? role.trim().toUpperCase().replace("-", "_") : "";
+            boolean schoolWideProgrammeCoordinatorLookup = "PROGRAMME_COORDINATOR".equals(normalizedRole) || "PC".equals(normalizedRole);
             users = users.stream()
-                    .filter(u -> ((u.getSchoolId() == null || u.getSchoolId().equalsIgnoreCase(schoolId))
-                            && (u.getDepartmentId() == null || u.getDepartmentId().equalsIgnoreCase(deptId)))
-                            || assignmentsByUserId.getOrDefault(u.getId(), Collections.emptyList()).stream()
-                                    .anyMatch(a -> a.getSchoolId() != null && a.getSchoolId().equalsIgnoreCase(schoolId)
-                                            && (a.getDepartmentId() == null || a.getDepartmentId().equalsIgnoreCase(deptId))))
+                    .filter(u -> {
+                        if (schoolWideProgrammeCoordinatorLookup) {
+                            return (u.getSchoolId() != null && u.getSchoolId().equalsIgnoreCase(schoolId))
+                                    || assignmentsByUserId.getOrDefault(u.getId(), Collections.emptyList()).stream()
+                                            .anyMatch(a -> a.getSchoolId() != null && a.getSchoolId().equalsIgnoreCase(schoolId));
+                        }
+                        return ((u.getSchoolId() == null || u.getSchoolId().equalsIgnoreCase(schoolId))
+                                && (u.getDepartmentId() == null || u.getDepartmentId().equalsIgnoreCase(deptId)))
+                                || assignmentsByUserId.getOrDefault(u.getId(), Collections.emptyList()).stream()
+                                        .anyMatch(a -> a.getSchoolId() != null && a.getSchoolId().equalsIgnoreCase(schoolId)
+                                                && (a.getDepartmentId() == null || a.getDepartmentId().equalsIgnoreCase(deptId)));
+                    })
                     .collect(Collectors.toList());
         } else if (scope != null && scope.isProgrammeCoordinator()) {
             if (scope.hasSchoolScope()) {
