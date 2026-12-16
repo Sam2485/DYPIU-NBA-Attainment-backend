@@ -122,12 +122,16 @@ public class AuthService {
             throw new BadRequestException("Email is already registered");
         }
 
-        UserRole userRole = UserRole.FACULTY;
-        if (request.getRole() != null) {
-            try {
-                userRole = UserRole.valueOf(request.getRole().toUpperCase());
-            } catch (Exception ignored) {}
+        if (request.getRole() != null && !request.getRole().isBlank()) {
+            String requestedRole = request.getRole().trim().toUpperCase().replace("ROLE_", "");
+            if (!"FACULTY".equals(requestedRole) && !"COURSE_COORDINATOR".equals(requestedRole)) {
+                throw new org.springframework.web.server.ResponseStatusException(
+                        org.springframework.http.HttpStatus.FORBIDDEN,
+                        "Self-registration cannot assign privileged roles."
+                );
+            }
         }
+        UserRole userRole = UserRole.FACULTY;
 
         User user = User.builder()
                 .username(request.getUsername())

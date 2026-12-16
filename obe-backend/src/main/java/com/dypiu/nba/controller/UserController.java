@@ -59,31 +59,48 @@ public class UserController {
 
     private void enforceUserScope(User targetUser) {
         CurrentUserScope scope = getScope();
-        if (scope == null || scope.isIqac()) return;
+        if (scope == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required.");
+        }
+        if (scope.isIqac()) return;
+        if (scope.isFaculty() || scope.isTrustee() || scope.isSchoolProgrammeCoordinator() || scope.isProgrammeCoordinator()) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Access denied: Insufficient privileges to manage users.");
+        }
         if (scope.isDirector()) {
             String dirSchoolId = scope.getRequiredSchoolId();
-            if (targetUser.getSchoolId() != null && !targetUser.getSchoolId().equals(dirSchoolId)) {
-                throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Access denied: User belongs to a different school.");
-            }
-        }
-        if (scope.isProgrammeCoordinator()) {
-            if (scope.hasDepartmentScope() && targetUser.getDepartmentId() != null && !targetUser.getDepartmentId().equals(scope.getDepartmentId())) {
-                throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Access denied: User belongs to a different department.");
-            }
-            if (scope.hasSchoolScope() && targetUser.getSchoolId() != null && !targetUser.getSchoolId().equals(scope.getSchoolId())) {
+            if (targetUser.getSchoolId() == null || !targetUser.getSchoolId().equals(dirSchoolId)) {
                 throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Access denied: User belongs to a different school.");
             }
             return;
         }
         if (scope.isHod()) {
             String deptId = scope.getRequiredDepartmentId();
-            if (targetUser.getDepartmentId() != null && !targetUser.getDepartmentId().equals(deptId)) {
+            if (targetUser.getDepartmentId() == null || !targetUser.getDepartmentId().equals(deptId)) {
                 throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Access denied: User belongs to a different department.");
             }
             String schoolId = scope.getRequiredSchoolId();
-            if (targetUser.getSchoolId() != null && !targetUser.getSchoolId().equals(schoolId)) {
+            if (targetUser.getSchoolId() == null || !targetUser.getSchoolId().equals(schoolId)) {
                 throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Access denied: User belongs to a different school.");
             }
+            return;
+        }
+        throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Access denied: Insufficient privileges to manage users.");
+    }
+
+    private void enforceCanManageUsers(UserRole requestedRole) {
+        CurrentUserScope scope = getScope();
+        if (scope == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required.");
+        }
+        if (scope.isIqac()) return;
+        if (!scope.isDirector() && !scope.isHod()) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Access denied: Insufficient privileges to manage users.");
+        }
+        if (requestedRole == UserRole.IQAC || requestedRole == UserRole.TRUSTEE) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Access denied: Only IQAC can assign IQAC or Trustee roles.");
+        }
+        if (scope.isHod() && (requestedRole == UserRole.DIRECTOR || requestedRole == UserRole.SCHOOL_PROGRAMME_COORDINATOR)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Access denied: HOD cannot assign Director or School Coordinator roles.");
         }
     }
 
@@ -368,6 +385,7 @@ public class UserController {
         } catch (Exception e) {
             role = UserRole.FACULTY;
         }
+        enforceCanManageUsers(role);
 
         if (userRepository.existsByUsername(username)) {
             throw new BadRequestException("Username '" + username + "' is already taken.");
@@ -468,12 +486,26 @@ public class UserController {
 
         if (body.get("role") != null) {
             try {
-                user.setRole(UserRole.valueOf(body.get("role").toString().toUpperCase()));
+                UserRole nextRole = UserRole.valueOf(body.get("role").toString().toUpperCase());
+                enforceCanManageUsers(nextRole);
+                user.setRole(nextRole);
+            } catch (ResponseStatusException rse) {
+                throw rse;
             } catch (Exception ignored) {}
         }
 
         if (body.containsKey("roles")) {
             List<String> assignedRolesList = parseRoles(body.get("roles"));
+            CurrentUserScope scopeCheck = getScope();
+            if (scopeCheck != null && !scopeCheck.isIqac() && assignedRolesList != null) {
+                for (String r : assignedRolesList) {
+                    try {
+                        enforceCanManageUsers(UserRole.valueOf(r.trim().toUpperCase()));
+                    } catch (ResponseStatusException rse) {
+                        throw rse;
+                    } catch (Exception ignored) {}
+                }
+            }
             user.setRoleList(assignedRolesList);
         }
 
@@ -541,6 +573,10 @@ public class UserController {
 
     @RequestMapping(value = "/{id}/roles", method = {RequestMethod.PUT, RequestMethod.POST})
     public ResponseEntity<ApiResponse<UserDto>> updateUserRoles(@PathVariable Long id, @RequestBody Object body) {
+        CurrentUserScope scope = getScope();
+        if (scope == null || !scope.isIqac()) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Access denied: IQAC authority required to update user roles.");
+        }
         User user = userRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("User not found with ID: " + id));
 
@@ -668,6 +704,7 @@ public class UserController {
 
     @GetMapping("/check-email")
     public ResponseEntity<ApiResponse<UserDto>> checkEmail(@RequestParam String email) {
+        enforceCanManageUsers(UserRole.FACULTY);
         if (email == null || email.isBlank()) {
             return ResponseEntity.ok(ApiResponse.<UserDto>builder().success(true).data(null).build());
         }
@@ -676,6 +713,7 @@ public class UserController {
             return ResponseEntity.ok(ApiResponse.<UserDto>builder().success(true).data(null).build());
         }
         User user = userOpt.get();
+        enforceUserScope(user);
         List<UserOrganizationalAssignmentDto> assignments = assignmentService != null
                 ? assignmentService.getAssignmentsForUser(user.getId())
                 : Collections.emptyList();

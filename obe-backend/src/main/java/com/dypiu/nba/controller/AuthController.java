@@ -43,7 +43,7 @@ public class AuthController {
                 .build());
     }
 
-    @PostMapping("/refresh-token")
+    @PostMapping({"/refresh-token", "/refresh"})
     public ResponseEntity<ApiResponse<AuthResponse>> refreshToken(@Valid @RequestBody RefreshTokenRequest request, jakarta.servlet.http.HttpServletRequest servletRequest) {
         rateLimiterService.checkRateLimit(servletRequest, "refresh-token", 20);
         AuthResponse response = authService.refreshToken(request);
