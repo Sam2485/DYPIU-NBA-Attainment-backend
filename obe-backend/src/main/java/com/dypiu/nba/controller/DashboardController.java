@@ -137,7 +137,12 @@ public class DashboardController {
 
         if (scope.isHod()) {
             targetSchoolId = scope.getRequiredSchoolId();
-            targetDeptId = scope.getRequiredDepartmentId();
+            if (departmentId != null && !departmentId.isBlank()
+                    && currentUserScopeService.isHodAuthorizedForDepartment(scope, departmentId.trim())) {
+                targetDeptId = departmentId.trim();
+            } else {
+                targetDeptId = scope.getRequiredDepartmentId();
+            }
         } else if (scope.isIqac()) {
             requestScopeAuthorizer.assertRequestedHodEmail(hodEmail);
             requestScopeAuthorizer.assertRequestedDepartment(departmentId);
@@ -320,7 +325,7 @@ public class DashboardController {
                 }
             }
         } else if (scope.isHod()) {
-            if (prog.getDepartmentId() != null && !prog.getDepartmentId().equals(scope.getRequiredDepartmentId())) {
+            if (prog.getDepartmentId() != null && !currentUserScopeService.isHodAuthorizedForDepartment(scope, prog.getDepartmentId())) {
                 throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Access denied: MasterProgramme does not belong to your assigned department.");
             }
         } else if (scope.isDirector() || scope.isSchoolProgrammeCoordinator()) {

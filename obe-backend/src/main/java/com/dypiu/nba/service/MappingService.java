@@ -125,7 +125,7 @@ public class MappingService {
                     }
                     MasterProgramme p = masterProgrammeRepository.findById(progId).orElse(null);
                     if (p != null && p.getDepartmentId() != null) {
-                        if (scope.isHod() && !p.getDepartmentId().equals(scope.getRequiredDepartmentId())) {
+                        if (scope.isHod() && !currentUserScopeService.isHodAuthorizedForDepartment(scope, p.getDepartmentId())) {
                             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Access denied: Course Outcome is outside your assigned department scope.");
                         }
                         Department d = departmentRepository.findById(p.getDepartmentId()).orElse(null);

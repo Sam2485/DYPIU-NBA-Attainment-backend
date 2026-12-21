@@ -631,16 +631,17 @@ public class AuthService {
                 } else if ("HOD".equals(role)) {
                     com.dypiu.nba.entity.Department d = a.getDepartmentId() != null ? departmentRepository.findById(a.getDepartmentId()).orElse(null) : null;
                     String dName = d != null ? d.getName() : a.getDepartmentId();
-                    com.dypiu.nba.entity.School s = a.getSchoolId() != null ? schoolRepository.findById(a.getSchoolId()).orElse(null) : null;
+                    String sId = a.getSchoolId() != null ? a.getSchoolId() : (d != null ? d.getSchoolId() : null);
+                    com.dypiu.nba.entity.School s = sId != null ? schoolRepository.findById(sId).orElse(null) : null;
                     String sName = s != null ? s.getName() : null;
-                    boolean isCur = "HOD".equalsIgnoreCase(activeRole) && Objects.equals(activeDeptId, a.getDepartmentId());
+                    boolean isCur = "HOD".equalsIgnoreCase(activeRole) && (sId == null || Objects.equals(activeSchoolId, sId));
                     addProfileIfAbsent(profiles, seenProfileKeys, UserProfileRoleDto.builder()
                             .role("HOD")
                             .roleCode("HOD")
                             .title("Head of Department")
-                            .displayName(dName != null ? "Head of Department (" + dName + ")" : "Head of Department")
-                            .description("Department-wide curriculum and batch management" + (dName != null ? " for " + dName : ""))
-                            .schoolId(a.getSchoolId())
+                            .displayName(sName != null ? "Head of Department (" + sName + ")" : "Head of Department")
+                            .description("Department-wide curriculum and batch management" + (sName != null ? " for " + sName : ""))
+                            .schoolId(sId)
                             .schoolName(sName)
                             .departmentId(a.getDepartmentId())
                             .departmentName(dName)
@@ -760,13 +761,13 @@ public class AuthService {
                     String dName = d.getName();
                     String sId = d.getSchoolId() != null ? d.getSchoolId() : user.getSchoolId();
                     String sName = resolveSchoolName(sId);
-                    boolean isCur = "HOD".equalsIgnoreCase(activeRole) && Objects.equals(activeDeptId, dId);
+                    boolean isCur = "HOD".equalsIgnoreCase(activeRole) && (sId == null || Objects.equals(activeSchoolId, sId));
                     addProfileIfAbsent(profiles, seenProfileKeys, UserProfileRoleDto.builder()
                             .role("HOD")
                             .roleCode("HOD")
                             .title("Head of Department")
-                            .displayName(dName != null ? "Head of Department (" + dName + ")" : "Head of Department")
-                            .description("Department-wide curriculum and batch management" + (dName != null ? " for " + dName : ""))
+                            .displayName(sName != null ? "Head of Department (" + sName + ")" : "Head of Department")
+                            .description("Department-wide curriculum and batch management" + (sName != null ? " for " + sName : ""))
                             .schoolId(sId)
                             .schoolName(sName)
                             .departmentId(dId)
@@ -780,13 +781,13 @@ public class AuthService {
                 String dName = matchedDept != null ? matchedDept.getName() : resolveDepartmentName(dId);
                 String sId = matchedDept != null ? matchedDept.getSchoolId() : user.getSchoolId();
                 String sName = resolveSchoolName(sId);
-                boolean isCur = "HOD".equalsIgnoreCase(activeRole) && Objects.equals(activeDeptId, dId);
+                boolean isCur = "HOD".equalsIgnoreCase(activeRole) && (sId == null || Objects.equals(activeSchoolId, sId));
                 addProfileIfAbsent(profiles, seenProfileKeys, UserProfileRoleDto.builder()
                         .role("HOD")
                         .roleCode("HOD")
                         .title("Head of Department")
-                        .displayName(dName != null ? "Head of Department (" + dName + ")" : "Head of Department")
-                        .description("Department-wide curriculum and batch management" + (dName != null ? " for " + dName : ""))
+                        .displayName(sName != null ? "Head of Department (" + sName + ")" : "Head of Department")
+                        .description("Department-wide curriculum and batch management" + (sName != null ? " for " + sName : ""))
                         .schoolId(sId)
                         .schoolName(sName)
                         .departmentId(dId)
@@ -978,7 +979,8 @@ public class AuthService {
         final boolean isInstitutionWide = "IQAC".equalsIgnoreCase(finalTargetRole) || "TRUSTEE".equalsIgnoreCase(finalTargetRole);
         final boolean isSchoolWide = isInstitutionWide
                 || "DIRECTOR".equalsIgnoreCase(finalTargetRole)
-                || "SCHOOL_PROGRAMME_COORDINATOR".equalsIgnoreCase(finalTargetRole);
+                || "SCHOOL_PROGRAMME_COORDINATOR".equalsIgnoreCase(finalTargetRole)
+                || "HOD".equalsIgnoreCase(finalTargetRole);
 
         UserProfileRoleDto matchedProfile = profiles.stream()
                 .filter(p -> p.getRole() != null && p.getRole().equalsIgnoreCase(finalTargetRole))
@@ -1049,11 +1051,12 @@ public class AuthService {
         if (candidate == null || candidate.getRole() == null) {
             return;
         }
+        boolean isHodRole = "HOD".equalsIgnoreCase(candidate.getRole());
         String key = String.join("|",
                 candidate.getRole().toUpperCase(),
                 candidate.getSchoolId() != null ? candidate.getSchoolId() : "",
-                candidate.getDepartmentId() != null ? candidate.getDepartmentId() : "",
-                candidate.getMasterProgrammeId() != null ? candidate.getMasterProgrammeId() : ""
+                (!isHodRole && candidate.getDepartmentId() != null) ? candidate.getDepartmentId() : "",
+                (!isHodRole && candidate.getMasterProgrammeId() != null) ? candidate.getMasterProgrammeId() : ""
         );
         if (seenKeys.add(key)) {
             profiles.add(candidate);
