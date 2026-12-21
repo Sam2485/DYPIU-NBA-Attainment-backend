@@ -916,20 +916,19 @@ public class AtrService {
             }
         }
 
-        if (poRows.isEmpty()) {
-            for (int i = 1; i <= 12; i++) {
-                String code = "PO" + i;
-                String codeUpper = code.toUpperCase();
-                poRows.add(ProgrammeAtrReportDto.OutcomeRow.builder()
-                        .outcomeCode(code)
-                        .outcomeStatement("Programme Outcome " + i)
-                        .targetLevel(new BigDecimal("2.50"))
-                        .attainmentLevel(BigDecimal.ZERO)
-                        .achievementPercentage(BigDecimal.ZERO)
-                        .actions(savedPoActions.getOrDefault(codeUpper, Collections.emptyList()))
-                        .build());
-            }
-        }
+        Comparator<ProgrammeAtrReportDto.OutcomeRow> outcomeRowComparator = Comparator.comparing(
+                (ProgrammeAtrReportDto.OutcomeRow r) -> {
+                    String code = r.getOutcomeCode() != null ? r.getOutcomeCode().trim().toUpperCase() : "";
+                    String prefixPart = code.replaceAll("\\d+$", "");
+                    return prefixPart;
+                }
+        ).thenComparingInt(r -> {
+            String code = r.getOutcomeCode() != null ? r.getOutcomeCode().trim() : "";
+            String numPart = code.replaceAll("^.*?(\\d+)$", "$1");
+            if (numPart.equals(code) || numPart.isEmpty()) return Integer.MAX_VALUE;
+            try { return Integer.parseInt(numPart); } catch (NumberFormatException e) { return Integer.MAX_VALUE; }
+        }).thenComparing(r -> r.getOutcomeCode() != null ? r.getOutcomeCode() : "");
+        poRows.sort(outcomeRowComparator);
 
         List<ProgrammeAtrReportDto.OutcomeRow> psoRows = new ArrayList<>();
         Set<String> processedPsoCodes = new HashSet<>();
@@ -1017,20 +1016,7 @@ public class AtrService {
             }
         }
 
-        if (psoRows.isEmpty()) {
-            for (int i = 1; i <= 2; i++) {
-                String code = "PSO" + i;
-                String codeUpper = code.toUpperCase();
-                psoRows.add(ProgrammeAtrReportDto.OutcomeRow.builder()
-                        .outcomeCode(code)
-                        .outcomeStatement("Programme Specific Outcome " + i)
-                        .targetLevel(new BigDecimal("2.50"))
-                        .attainmentLevel(BigDecimal.ZERO)
-                        .achievementPercentage(BigDecimal.ZERO)
-                        .actions(savedPsoActions.getOrDefault(codeUpper, Collections.emptyList()))
-                        .build());
-            }
-        }
+        psoRows.sort(outcomeRowComparator);
 
         String batchStatusStr = batch.getStatus() != null ? batch.getStatus().trim().toUpperCase() : "ACTIVE";
         boolean isCompleted = "COMPLETED".equals(batchStatusStr);

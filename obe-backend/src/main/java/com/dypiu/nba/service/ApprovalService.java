@@ -921,7 +921,9 @@ public class ApprovalService {
                     .toList();
         } else if (scope != null && scope.isHod()) {
             return getHodApprovals(masterProgrammeId).stream()
-                    .filter(a -> a.getStatus() == ApprovalStatus.PENDING)
+                    .filter(a -> a.getStatus() == ApprovalStatus.PENDING
+                            || a.getStatus() == ApprovalStatus.SUBMITTED
+                            || a.getStatus() == ApprovalStatus.PENDING_APPROVAL)
                     .toList();
         } else if (scope != null && scope.isProgrammeCoordinator()) {
             return getApprovals("PROGRAMME_COORDINATOR", "PENDING", null, null, null).stream()
