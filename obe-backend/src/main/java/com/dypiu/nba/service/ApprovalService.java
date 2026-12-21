@@ -114,11 +114,10 @@ public class ApprovalService {
             }
         } else if (scope.isHod()) {
             String requiredSchoolId = scope.getRequiredSchoolId();
-            String requiredDeptId = scope.getRequiredDepartmentId();
             if (req.getSchoolId() != null && !req.getSchoolId().equalsIgnoreCase(requiredSchoolId)) {
                 throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Access denied: Approval request belongs to a different school.");
             }
-            if (req.getDepartmentId() != null && !req.getDepartmentId().equalsIgnoreCase(requiredDeptId)) {
+            if (req.getDepartmentId() != null && !currentUserScopeService.isHodAuthorizedForDepartment(scope, req.getDepartmentId())) {
                 throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Access denied: Approval request belongs to a different department.");
             }
         } else if (scope.isProgrammeCoordinator()) {
@@ -258,8 +257,9 @@ public class ApprovalService {
                 list = list.stream().filter(a -> reqSchool.equalsIgnoreCase(a.getSchoolId())).toList();
             } else if (scope.isHod()) {
                 String reqSchool = scope.getRequiredSchoolId();
-                String reqDept = scope.getRequiredDepartmentId();
-                list = list.stream().filter(a -> reqSchool.equalsIgnoreCase(a.getSchoolId()) && reqDept.equalsIgnoreCase(a.getDepartmentId())).toList();
+                list = list.stream().filter(a -> reqSchool.equalsIgnoreCase(a.getSchoolId())
+                        && a.getDepartmentId() != null
+                        && currentUserScopeService.isHodAuthorizedForDepartment(scope, a.getDepartmentId())).toList();
             } else if (scope.isProgrammeCoordinator()) {
                 List<ProgrammeBatch> myBatches = new ArrayList<>();
                 if (scope.getUserId() != null) {
@@ -367,8 +367,11 @@ public class ApprovalService {
         List<ApprovalRequest> scopedList;
 
         if (scope != null && scope.isHod()) {
-            String deptId = scope.getRequiredDepartmentId();
-            List<MasterProgramme> deptProgrammes = masterProgrammeRepository.findByDepartmentId(deptId);
+            List<String> deptIds = currentUserScopeService.getAuthorizedHodDepartmentIds(scope);
+            if (deptIds.isEmpty()) {
+                deptIds = List.of(scope.getRequiredDepartmentId());
+            }
+            List<MasterProgramme> deptProgrammes = masterProgrammeRepository.findByDepartmentIdIn(deptIds);
             List<String> deptProgIds = deptProgrammes.stream().map(MasterProgramme::getId).toList();
 
             if (masterProgrammeId != null && !masterProgrammeId.isBlank()) {
@@ -380,10 +383,11 @@ public class ApprovalService {
                                 && masterProgrammeId.trim().equalsIgnoreCase(a.getMasterProgrammeId()))
                         .toList();
             } else {
+                final List<String> allowedDeptIds = deptIds;
                 scopedList = allRequests.stream()
                         .filter(a -> hodTypes.contains(a.getType())
                                 && ((a.getMasterProgrammeId() != null && deptProgIds.contains(a.getMasterProgrammeId()))
-                                || (deptId.equalsIgnoreCase(a.getDepartmentId()))))
+                                || (a.getDepartmentId() != null && allowedDeptIds.stream().anyMatch(d -> d.equalsIgnoreCase(a.getDepartmentId())))))
                         .toList();
             }
         } else if (scope != null && scope.isProgrammeCoordinator()) {
@@ -993,9 +997,8 @@ public class ApprovalService {
                 throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Access denied: You are not the assigned Programme Coordinator for this Programme Batch.");
             }
         } else if (scope.isHod()) {
-            String reqDept = scope.getRequiredDepartmentId();
             MasterProgramme p = masterProgrammeRepository.findById(batch.getMasterProgrammeId()).orElse(null);
-            if (p != null && reqDept != null && !reqDept.equalsIgnoreCase(p.getDepartmentId())) {
+            if (p != null && p.getDepartmentId() != null && !currentUserScopeService.isHodAuthorizedForDepartment(scope, p.getDepartmentId())) {
                 throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Access denied: Programme Batch belongs to a different department.");
             }
         } else if (scope.isDirector()) {
@@ -1522,7 +1525,7 @@ public class ApprovalService {
             }
             masterProgrammeId = p.getId();
             departmentId = p.getDepartmentId();
-            if (scope != null && scope.isHod() && !departmentId.equalsIgnoreCase(scope.getRequiredDepartmentId())) {
+            if (scope != null && scope.isHod() && !currentUserScopeService.isHodAuthorizedForDepartment(scope, departmentId)) {
                 throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Access denied: Programme belongs to a different department.");
             }
         } else if ("poPsoTargetsStatus".equalsIgnoreCase(statusType) || "targetsStatus".equalsIgnoreCase(statusType)) {
@@ -1531,7 +1534,7 @@ public class ApprovalService {
             if (masterProgrammeId != null) {
                 MasterProgramme p = masterProgrammeRepository.findById(masterProgrammeId).orElseThrow(() -> new ResourceNotFoundException("Programme not found: " + key));
                 departmentId = p.getDepartmentId();
-                if (scope != null && scope.isHod() && !departmentId.equalsIgnoreCase(scope.getRequiredDepartmentId())) {
+                if (scope != null && scope.isHod() && !currentUserScopeService.isHodAuthorizedForDepartment(scope, departmentId)) {
                     throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Access denied: Programme belongs to a different department.");
                 }
             }
@@ -1681,7 +1684,7 @@ public class ApprovalService {
             }
             masterProgrammeId = p.getId();
             departmentId = p.getDepartmentId();
-            if (scope != null && scope.isHod() && !departmentId.equalsIgnoreCase(scope.getRequiredDepartmentId())) {
+            if (scope != null && scope.isHod() && !currentUserScopeService.isHodAuthorizedForDepartment(scope, departmentId)) {
                 throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Access denied: Programme belongs to a different department.");
             }
         } else if ("poPsoTargetsStatus".equalsIgnoreCase(statusType) || "targetsStatus".equalsIgnoreCase(statusType)) {
@@ -1690,7 +1693,7 @@ public class ApprovalService {
             if (masterProgrammeId != null) {
                 MasterProgramme p = masterProgrammeRepository.findById(masterProgrammeId).orElseThrow(() -> new ResourceNotFoundException("Programme not found: " + key));
                 departmentId = p.getDepartmentId();
-                if (scope != null && scope.isHod() && !departmentId.equalsIgnoreCase(scope.getRequiredDepartmentId())) {
+                if (scope != null && scope.isHod() && !currentUserScopeService.isHodAuthorizedForDepartment(scope, departmentId)) {
                     throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Access denied: Programme belongs to a different department.");
                 }
             }

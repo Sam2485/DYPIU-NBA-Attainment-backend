@@ -42,7 +42,7 @@ public class BatchLifecycleService {
                 }
             }
         } else if (scope.isHod()) {
-            if (prog.getDepartmentId() != null && !prog.getDepartmentId().equals(scope.getRequiredDepartmentId())) {
+            if (prog.getDepartmentId() != null && !currentUserScopeService.isHodAuthorizedForDepartment(scope, prog.getDepartmentId())) {
                 throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Access denied: Batch belongs to a programme outside your assigned department scope.");
             }
         }

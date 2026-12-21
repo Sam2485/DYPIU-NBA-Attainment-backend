@@ -101,19 +101,11 @@ public class AcademicService {
         CurrentUserScope scope = getScope();
         if (scope == null || scope.isIqac() || scope.isTrustee()) return;
         if (scope.isHod()) {
-            if (departmentId != null && scope.getEmail() != null && !scope.getEmail().isBlank()) {
-                List<Department> hodDepts = departmentRepository.findByHodEmailIgnoreCase(scope.getEmail().trim());
-                if (hodDepts != null && !hodDepts.isEmpty()) {
-                    boolean match = hodDepts.stream().anyMatch(d -> departmentId.equalsIgnoreCase(d.getId()));
-                    if (!match) {
-                        throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Access denied: Resource is outside your assigned department scope.");
-                    }
-                    return;
-                }
-            }
-            String requiredDeptId = scope.getRequiredDepartmentId();
-            if (departmentId != null && !departmentId.equals(requiredDeptId)) {
+            if (departmentId != null && !currentUserScopeService.isHodAuthorizedForDepartment(scope, departmentId)) {
                 throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Access denied: Resource is outside your assigned department scope.");
+            }
+            if (departmentId == null) {
+                scope.getRequiredDepartmentId();
             }
         }
         if (scope.isProgrammeCoordinator()) {
@@ -1444,11 +1436,9 @@ public class AcademicService {
             return departmentRepository.findBySchoolId(scope.getRequiredSchoolId());
         }
         if (scope.isHod()) {
-            List<Department> byEmail = (scope.getEmail() != null && !scope.getEmail().isBlank())
-                    ? departmentRepository.findByHodEmailIgnoreCase(scope.getEmail().trim())
-                    : Collections.emptyList();
-            if (byEmail != null && !byEmail.isEmpty()) {
-                return byEmail;
+            List<String> deptIds = currentUserScopeService.getAuthorizedHodDepartmentIds(scope);
+            if (!deptIds.isEmpty()) {
+                return departmentRepository.findAllById(deptIds);
             }
             return departmentRepository.findById(scope.getRequiredDepartmentId())
                     .map(List::of)
@@ -2147,8 +2137,8 @@ public class AcademicService {
             List<Department> hodDepts = (scope.getEmail() != null && !scope.getEmail().isBlank())
                     ? departmentRepository.findByHodEmailIgnoreCase(scope.getEmail().trim())
                     : Collections.emptyList();
-            if (hodDepts != null && !hodDepts.isEmpty()) {
-                List<String> deptIds = hodDepts.stream().map(Department::getId).toList();
+            List<String> deptIds = currentUserScopeService.getAuthorizedHodDepartmentIds(scope);
+            if (!deptIds.isEmpty()) {
                 List<MasterProgramme> list = masterProgrammeRepository.findByDepartmentIdInAndDeletedAtIsNull(deptIds);
                 list.forEach(this::enrichProgrammeCoordinator);
                 return list;

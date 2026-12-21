@@ -14,7 +14,11 @@ import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.security.Principal;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 
 /**
  * Centralized backend service to securely resolve the authenticated user's organizational scope.
@@ -311,32 +315,63 @@ public class CurrentUserScopeService {
     }
 
     /**
+     * Returns all department IDs the HOD is authorized to access within their active school scope.
+     */
+    public List<String> getAuthorizedHodDepartmentIds(CurrentUserScope scope) {
+        if (scope == null || !scope.isHod()) {
+            return Collections.emptyList();
+        }
+        Set<String> candidateDeptIds = new LinkedHashSet<>();
+        if (scope.getDepartmentId() != null && !scope.getDepartmentId().isBlank()) {
+            candidateDeptIds.add(scope.getDepartmentId().trim());
+        }
+        if (userOrganizationalAssignmentRepository != null && scope.getUserId() != null) {
+            List<com.dypiu.nba.entity.UserOrganizationalAssignment> assignments =
+                    userOrganizationalAssignmentRepository.findByUserIdAndIsActiveTrue(scope.getUserId());
+            if (assignments != null) {
+                for (com.dypiu.nba.entity.UserOrganizationalAssignment a : assignments) {
+                    if (a.getRole() != null && "HOD".equalsIgnoreCase(a.getRole().trim())
+                            && a.getDepartmentId() != null && !a.getDepartmentId().isBlank()) {
+                        candidateDeptIds.add(a.getDepartmentId().trim());
+                    }
+                }
+            }
+        }
+        if (departmentRepository != null && scope.getEmail() != null && !scope.getEmail().isBlank()) {
+            List<com.dypiu.nba.entity.Department> hodDepts = departmentRepository.findByHodEmailIgnoreCase(scope.getEmail().trim());
+            if (hodDepts != null) {
+                for (com.dypiu.nba.entity.Department d : hodDepts) {
+                    if (d.getId() != null && !d.getId().isBlank()) {
+                        candidateDeptIds.add(d.getId().trim());
+                    }
+                }
+            }
+        }
+        if (!scope.hasSchoolScope() || departmentRepository == null || candidateDeptIds.isEmpty()) {
+            return new ArrayList<>(candidateDeptIds);
+        }
+        String activeSchoolId = scope.getSchoolId().trim();
+        List<String> scopedDeptIds = new ArrayList<>();
+        for (String deptId : candidateDeptIds) {
+            com.dypiu.nba.entity.Department dept = departmentRepository.findById(deptId).orElse(null);
+            if (dept != null && dept.getSchoolId() != null && activeSchoolId.equalsIgnoreCase(dept.getSchoolId().trim())) {
+                scopedDeptIds.add(deptId);
+            }
+        }
+        return scopedDeptIds;
+    }
+
+    /**
      * Checks whether an HOD scope is authorized for the given departmentId via
-     * active JWT/user scope, active organizational assignments, or Department.hodEmail.
+     * active JWT/user scope, active organizational assignments, or Department.hodEmail,
+     * strictly within the HOD's active school scope.
      */
     public boolean isHodAuthorizedForDepartment(CurrentUserScope scope, String departmentId) {
         if (scope == null || !scope.isHod() || departmentId == null || departmentId.isBlank()) {
             return false;
         }
         String targetDeptId = departmentId.trim();
-        if (scope.getDepartmentId() != null && targetDeptId.equalsIgnoreCase(scope.getDepartmentId().trim())) {
-            return true;
-        }
-        if (userOrganizationalAssignmentRepository != null && scope.getUserId() != null) {
-            List<com.dypiu.nba.entity.UserOrganizationalAssignment> assignments =
-                    userOrganizationalAssignmentRepository.findByUserIdAndIsActiveTrue(scope.getUserId());
-            if (assignments != null && assignments.stream().anyMatch(a ->
-                    a.getRole() != null && "HOD".equalsIgnoreCase(a.getRole().trim())
-                            && a.getDepartmentId() != null && targetDeptId.equalsIgnoreCase(a.getDepartmentId().trim()))) {
-                return true;
-            }
-        }
-        if (departmentRepository != null && scope.getEmail() != null && !scope.getEmail().isBlank()) {
-            List<com.dypiu.nba.entity.Department> hodDepts = departmentRepository.findByHodEmailIgnoreCase(scope.getEmail().trim());
-            if (hodDepts != null && hodDepts.stream().anyMatch(d -> d.getId() != null && targetDeptId.equalsIgnoreCase(d.getId().trim()))) {
-                return true;
-            }
-        }
-        return false;
+        return getAuthorizedHodDepartmentIds(scope).stream()
+                .anyMatch(d -> targetDeptId.equalsIgnoreCase(d));
     }
 }
