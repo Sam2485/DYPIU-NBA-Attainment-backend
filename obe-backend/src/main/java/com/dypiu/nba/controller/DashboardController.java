@@ -315,8 +315,15 @@ public class DashboardController {
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "MasterProgramme not found: " + finalProgId));
 
         if (scope.isProgrammeCoordinator()) {
-            if (scope.hasDepartmentScope() && prog.getDepartmentId() != null && !prog.getDepartmentId().equals(scope.getDepartmentId())) {
-                throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Access denied: MasterProgramme does not belong to your assigned department.");
+            boolean matchesDirectProg = scope.getMasterProgrammeId() != null && finalProgId.equals(scope.getMasterProgrammeId());
+            boolean matchesBatchOrProgCoord = false;
+            if (!matchesDirectProg && scope.getEmail() != null && !scope.getEmail().isBlank()) {
+                matchesBatchOrProgCoord = (prog.getCoordinatorEmail() != null && prog.getCoordinatorEmail().trim().equalsIgnoreCase(scope.getEmail().trim()))
+                        || programmeBatchRepository.findByCoordinatorEmailIgnoreCase(scope.getEmail().trim()).stream()
+                                .anyMatch(b -> finalProgId.equals(b.getMasterProgrammeId()));
+            }
+            if (!matchesDirectProg && !matchesBatchOrProgCoord) {
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Access denied: MasterProgramme is outside your assigned programme scope.");
             }
             if (scope.hasSchoolScope() && prog.getDepartmentId() != null) {
                 Department dept = departmentRepository.findById(prog.getDepartmentId()).orElse(null);

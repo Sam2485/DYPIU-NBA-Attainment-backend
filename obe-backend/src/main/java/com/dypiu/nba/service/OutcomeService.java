@@ -213,7 +213,9 @@ public class OutcomeService {
         MasterProgramme prog = masterProgrammeRepository.findById(masterProgrammeId)
                 .orElseThrow(() -> new ResourceNotFoundException("Programme not found: " + masterProgrammeId));
         if (prog.getDepartmentId() != null) {
-            enforceDepartmentScope(prog.getDepartmentId());
+            if (!scope.isProgrammeCoordinator()) {
+                enforceDepartmentScope(prog.getDepartmentId());
+            }
             Department dept = departmentRepository.findById(prog.getDepartmentId()).orElse(null);
             if (dept != null && dept.getSchoolId() != null) {
                 enforceSchoolScope(dept.getSchoolId());

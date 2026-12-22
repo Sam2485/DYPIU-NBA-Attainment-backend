@@ -159,7 +159,9 @@ public class AcademicService {
         MasterProgramme prog = masterProgrammeRepository.findByIdAndDeletedAtIsNull(masterProgrammeId)
                 .orElseThrow(() -> new ResourceNotFoundException("MasterProgramme not found: " + masterProgrammeId));
         if (prog.getDepartmentId() != null) {
-            enforceDepartmentScope(prog.getDepartmentId());
+            if (!scope.isProgrammeCoordinator()) {
+                enforceDepartmentScope(prog.getDepartmentId());
+            }
             Department dept = departmentRepository.findById(prog.getDepartmentId()).orElse(null);
             if (dept != null && dept.getSchoolId() != null) {
                 enforceSchoolScope(dept.getSchoolId());
