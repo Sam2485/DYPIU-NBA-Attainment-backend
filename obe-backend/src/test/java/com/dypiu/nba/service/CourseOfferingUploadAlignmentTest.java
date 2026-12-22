@@ -294,4 +294,48 @@ public class CourseOfferingUploadAlignmentTest {
         assertEquals(0, new BigDecimal("3").compareTo(cached2025.getIndirectAttainmentScores().get("CO1")));
         assertEquals(0, new BigDecimal("3").compareTo(cached2024.getIndirectAttainmentScores().get("CO1")));
     }
+
+    @Test
+    @DisplayName("TEST 7: Multi-role user with primary PROGRAMME_COORDINATOR switched to COURSE_COORDINATOR can upload/access assigned offering")
+    void testReportAccess_MultiRoleSwitchedToCourseCoordinator_Allowed() {
+        com.dypiu.nba.security.CurrentUserScopeService scopeService =
+                new com.dypiu.nba.security.CurrentUserScopeService(userRepository);
+        org.springframework.test.util.ReflectionTestUtils.setField(
+                reportAccessService, "currentUserScopeService", scopeService);
+
+        User multiRoleUser = User.builder()
+                .id(101L)
+                .username("alice.pc")
+                .name("Dr. Alice Smith")
+                .email("alice@dypiu.edu")
+                .role(UserRole.PROGRAMME_COORDINATOR)
+                .masterProgrammeId("other-prog")
+                .build();
+
+        ApprovalRequest approvedAlloc = ApprovalRequest.builder()
+                .id("app-1")
+                .type(ApprovalType.COURSE_ALLOCATION)
+                .status(ApprovalStatus.APPROVED)
+                .resourceId("allocation-batch-2025-29-sem-3")
+                .build();
+
+        when(programmeBatchCourseRepository.findById("offering-cs301-2025")).thenReturn(Optional.of(offering2025));
+        when(approvalRequestRepository.findAll()).thenReturn(List.of(approvedAlloc));
+
+        org.springframework.mock.web.MockHttpServletRequest request = new org.springframework.mock.web.MockHttpServletRequest();
+        org.springframework.web.context.request.ServletRequestAttributes attrs =
+                new org.springframework.web.context.request.ServletRequestAttributes(request);
+        attrs.setAttribute("ACTIVE_ROLE_OVERRIDE", "COURSE_COORDINATOR",
+                org.springframework.web.context.request.RequestAttributes.SCOPE_REQUEST);
+        org.springframework.web.context.request.RequestContextHolder.setRequestAttributes(attrs);
+        try {
+            assertDoesNotThrow(() ->
+                    reportAccessService.validateCourseOfferingAccess(multiRoleUser, "offering-cs301-2025")
+            );
+        } finally {
+            org.springframework.web.context.request.RequestContextHolder.resetRequestAttributes();
+            org.springframework.test.util.ReflectionTestUtils.setField(
+                    reportAccessService, "currentUserScopeService", null);
+        }
+    }
 }
