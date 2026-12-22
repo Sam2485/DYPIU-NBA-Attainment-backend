@@ -30,6 +30,28 @@ public class ReportAccessService {
     private final ProgrammeBatchCourseRepository programmeBatchCourseRepository;
     private final ApprovalRequestRepository approvalRequestRepository;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.dypiu.nba.security.CurrentUserScopeService currentUserScopeService;
+
+    private com.dypiu.nba.security.CurrentUserScope resolveScope(User user) {
+        if (user == null) {
+            return null;
+        }
+        if (currentUserScopeService != null) {
+            return currentUserScopeService.fromUser(user);
+        }
+        return com.dypiu.nba.security.CurrentUserScope.builder()
+                .userId(user.getId())
+                .username(user.getUsername())
+                .email(user.getEmail())
+                .name(user.getName())
+                .role(user.getRole())
+                .schoolId(user.getSchoolId())
+                .departmentId(user.getDepartmentId())
+                .masterProgrammeId(user.getMasterProgrammeId())
+                .build();
+    }
+
     private static final java.util.Comparator<ApprovalRequest> LATEST_APPROVAL_COMPARATOR = (a, b) -> {
         ZonedDateTime ta = a.getUpdatedAt() != null ? a.getUpdatedAt() : (a.getApprovedAt() != null ? a.getApprovedAt() : (a.getSubmittedAt() != null ? a.getSubmittedAt() : a.getCreatedAt()));
         ZonedDateTime tb = b.getUpdatedAt() != null ? b.getUpdatedAt() : (b.getApprovedAt() != null ? b.getApprovedAt() : (b.getSubmittedAt() != null ? b.getSubmittedAt() : b.getCreatedAt()));
@@ -154,13 +176,15 @@ public class ReportAccessService {
     public void validateProgrammeAccess(User user, String masterProgrammeId) {
         log.debug("[ReportAccessService] validateProgrammeAccess called | user: " + (user != null ? user.getEmail() : "null") + " | masterProgrammeId: " + masterProgrammeId);
         if (user == null || masterProgrammeId == null) return;
-        if (user.getRole() == UserRole.IQAC || user.getRole() == UserRole.TRUSTEE) return;
+        com.dypiu.nba.security.CurrentUserScope scope = resolveScope(user);
+        UserRole activeRole = scope.getRole();
+        if (activeRole == UserRole.IQAC || activeRole == UserRole.TRUSTEE) return;
 
         MasterProgramme prog = masterProgrammeRepository.findById(masterProgrammeId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Programme not found: " + masterProgrammeId));
 
-        if (user.getRole() == UserRole.PROGRAMME_COORDINATOR) {
-            boolean matchesDirect = user.getMasterProgrammeId() != null && user.getMasterProgrammeId().equalsIgnoreCase(masterProgrammeId);
+        if (activeRole == UserRole.PROGRAMME_COORDINATOR) {
+            boolean matchesDirect = scope.getMasterProgrammeId() != null && scope.getMasterProgrammeId().equalsIgnoreCase(masterProgrammeId);
             boolean matchesBatch = false;
             if (!matchesDirect && user.getEmail() != null && !user.getEmail().isBlank()) {
                 List<ProgrammeBatch> batches = programmeBatchRepository.findByCoordinatorEmailIgnoreCase(user.getEmail().trim());
@@ -175,9 +199,9 @@ public class ReportAccessService {
         }
 
         Department dept = departmentRepository.findById(prog.getDepartmentId()).orElse(null);
-        if (user.getRole() == UserRole.HOD) {
+        if (activeRole == UserRole.HOD) {
             boolean hodMatch = false;
-            if (user.getDepartmentId() != null && dept != null && user.getDepartmentId().equalsIgnoreCase(dept.getId())) {
+            if (scope.getDepartmentId() != null && dept != null && scope.getDepartmentId().equalsIgnoreCase(dept.getId())) {
                 hodMatch = true;
             } else if (user.getEmail() != null && !user.getEmail().isBlank() && dept != null) {
                 List<Department> hodDepts = departmentRepository.findByHodEmailIgnoreCase(user.getEmail().trim());
@@ -191,8 +215,8 @@ public class ReportAccessService {
             return;
         }
 
-        if (user.getRole() == UserRole.DIRECTOR || user.getRole() == UserRole.SCHOOL_PROGRAMME_COORDINATOR) {
-            if (user.getSchoolId() != null && dept != null && !user.getSchoolId().equals(dept.getSchoolId())) {
+        if (activeRole == UserRole.DIRECTOR || activeRole == UserRole.SCHOOL_PROGRAMME_COORDINATOR) {
+            if (scope.getSchoolId() != null && dept != null && !scope.getSchoolId().equals(dept.getSchoolId())) {
                 throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Access denied: Programme is outside your school scope.");
             }
         }
@@ -202,16 +226,18 @@ public class ReportAccessService {
     public void validateBatchAccess(User user, String programmeBatchId) {
         log.debug("[ReportAccessService] validateBatchAccess called | user: " + (user != null ? user.getEmail() : "null") + " | programmeBatchId: " + programmeBatchId);
         if (user == null || programmeBatchId == null) return;
-        if (user.getRole() == UserRole.IQAC || user.getRole() == UserRole.TRUSTEE) return;
+        com.dypiu.nba.security.CurrentUserScope scope = resolveScope(user);
+        UserRole activeRole = scope.getRole();
+        if (activeRole == UserRole.IQAC || activeRole == UserRole.TRUSTEE) return;
 
         ProgrammeBatch batch = programmeBatchRepository.findById(programmeBatchId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Batch not found: " + programmeBatchId));
 
-        if (user.getRole() == UserRole.PROGRAMME_COORDINATOR) {
+        if (activeRole == UserRole.PROGRAMME_COORDINATOR) {
             boolean isAssigned = (user.getId() != null && Objects.equals(batch.getCoordinatorId(), user.getId()))
                     || (user.getEmail() != null && batch.getCoordinatorEmail() != null && batch.getCoordinatorEmail().trim().equalsIgnoreCase(user.getEmail().trim()))
                     || (user.getName() != null && batch.getCoordinatorName() != null && batch.getCoordinatorName().trim().equalsIgnoreCase(user.getName().trim()))
-                    || (user.getMasterProgrammeId() != null && user.getMasterProgrammeId().equalsIgnoreCase(batch.getMasterProgrammeId()));
+                    || (scope.getMasterProgrammeId() != null && scope.getMasterProgrammeId().equalsIgnoreCase(batch.getMasterProgrammeId()));
             if (!isAssigned && user.getEmail() != null && !user.getEmail().isBlank()) {
                 List<ProgrammeBatch> batches = programmeBatchRepository.findByCoordinatorEmailIgnoreCase(user.getEmail().trim());
                 if (batches != null) {
@@ -231,12 +257,14 @@ public class ReportAccessService {
     public void validateCourseOfferingAccess(User user, String programmeBatchCourseId) {
         log.debug("[ReportAccessService] validateCourseOfferingAccess called | user: " + (user != null ? user.getEmail() : "null") + " | programmeBatchCourseId: " + programmeBatchCourseId);
         if (user == null || programmeBatchCourseId == null) return;
-        if (user.getRole() == UserRole.IQAC || user.getRole() == UserRole.TRUSTEE) return;
+        com.dypiu.nba.security.CurrentUserScope scope = resolveScope(user);
+        UserRole activeRole = scope.getRole();
+        if (activeRole == UserRole.IQAC || activeRole == UserRole.TRUSTEE) return;
 
         ProgrammeBatchCourse offering = programmeBatchCourseRepository.findById(programmeBatchCourseId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Course Offering not found: " + programmeBatchCourseId));
 
-        if (user.getRole() == UserRole.FACULTY) {
+        if (activeRole == UserRole.FACULTY) {
             boolean idMatch = offering.getCourseCoordinatorId() != null && user.getId() != null
                     && Objects.equals(offering.getCourseCoordinatorId(), user.getId());
 
@@ -275,7 +303,7 @@ public class ReportAccessService {
 
             if (!isCoordinator) {
                 log.info("Course coordinator authorization failed for resolved ProgrammeBatchCourse ID={}: authenticated JWT user [id={}, username={}, name={}, email={}, role={}], offering coordinator [courseCoordinatorId={}, courseCoordinatorName={}, courseCoordinatorEmail={}, coordinatorEmail={}, assignedFaculty={}], comparison results [idMatch={}, ccEmailMatch={}, cEmailMatch={}, nameMatch={}, usernameMatch={}, nameEmailMatch={}, assignedFacultyFallback={}]",
-                        offering.getId(), user.getId(), user.getUsername(), user.getName(), user.getEmail(), user.getRole(),
+                        offering.getId(), user.getId(), user.getUsername(), user.getName(), user.getEmail(), activeRole,
                         offering.getCourseCoordinatorId(), offering.getCourseCoordinatorName(), offering.getCourseCoordinatorEmail(), offering.getCoordinatorEmail(), offering.getAssignedFaculty(),
                         idMatch, ccEmailMatch, cEmailMatch, nameMatch, usernameMatch, nameEmailMatch, assignedFacultyFallback);
                 throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Access denied: You are not assigned to this Course Offering.");
@@ -293,7 +321,9 @@ public class ReportAccessService {
     public void validateCourseCoordinatorAccess(User user, String programmeBatchCourseId) {
         log.debug("[ReportAccessService] validateCourseCoordinatorAccess called | user: " + (user != null ? user.getEmail() : "null") + " | programmeBatchCourseId: " + programmeBatchCourseId);
         if (user == null || programmeBatchCourseId == null) return;
-        if (user.getRole() == UserRole.IQAC || user.getRole() == UserRole.TRUSTEE || user.getRole() == UserRole.DIRECTOR || user.getRole() == UserRole.SCHOOL_PROGRAMME_COORDINATOR || user.getRole() == UserRole.HOD || user.getRole() == UserRole.PROGRAMME_COORDINATOR) {
+        com.dypiu.nba.security.CurrentUserScope scope = resolveScope(user);
+        UserRole activeRole = scope.getRole();
+        if (activeRole == UserRole.IQAC || activeRole == UserRole.TRUSTEE || activeRole == UserRole.DIRECTOR || activeRole == UserRole.SCHOOL_PROGRAMME_COORDINATOR || activeRole == UserRole.HOD || activeRole == UserRole.PROGRAMME_COORDINATOR) {
             validateCourseOfferingAccess(user, programmeBatchCourseId);
             return;
         }
@@ -304,7 +334,7 @@ public class ReportAccessService {
         boolean isCoordinator = isCourseCoordinatorAssigned(offering, user);
         if (!isCoordinator) {
             log.info("Course coordinator authorization failed for resolved ProgrammeBatchCourse ID={}: authenticated JWT user [id={}, username={}, name={}, email={}, role={}], offering coordinator [courseCoordinatorId={}, courseCoordinatorName={}, courseCoordinatorEmail={}, coordinatorEmail={}, assignedFaculty={}]",
-                    offering.getId(), user.getId(), user.getUsername(), user.getName(), user.getEmail(), user.getRole(),
+                    offering.getId(), user.getId(), user.getUsername(), user.getName(), user.getEmail(), activeRole,
                     offering.getCourseCoordinatorId(), offering.getCourseCoordinatorName(), offering.getCourseCoordinatorEmail(), offering.getCoordinatorEmail(), offering.getAssignedFaculty());
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Access denied: Only the assigned Course Coordinator can perform this action.");
         }
@@ -317,7 +347,9 @@ public class ReportAccessService {
     public void validateCourseAccess(User user, String masterCourseId) {
         log.debug("[ReportAccessService] validateCourseAccess called | user: " + (user != null ? user.getEmail() : "null") + " | masterCourseId: " + masterCourseId);
         if (user == null || masterCourseId == null) return;
-        if (user.getRole() == UserRole.IQAC || user.getRole() == UserRole.TRUSTEE) return;
+        com.dypiu.nba.security.CurrentUserScope scope = resolveScope(user);
+        UserRole activeRole = scope.getRole();
+        if (activeRole == UserRole.IQAC || activeRole == UserRole.TRUSTEE) return;
 
         ProgrammeBatchCourse course = programmeBatchCourseRepository.findById(masterCourseId).orElse(null);
         if (course != null) {
@@ -330,7 +362,7 @@ public class ReportAccessService {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Course not found: " + masterCourseId);
         }
 
-        if (user.getRole() == UserRole.FACULTY) {
+        if (activeRole == UserRole.FACULTY) {
             boolean hasAssignedOffering = offerings.stream().anyMatch(o -> isCourseCoordinatorAssigned(o, user));
             if (!hasAssignedOffering) {
                 log.info("Course coordinator authorization failed for course {}: authenticated user [id={}, name={}, email={}]",
@@ -366,19 +398,21 @@ public class ReportAccessService {
     @Transactional(readOnly = true)
     public ReportFiltersDto getReportFilters(User user) {
         log.debug("[ReportAccessService] getReportFilters called | user: " + (user != null ? user.getEmail() : "null"));
-        String roleStr = user != null && user.getRole() != null ? user.getRole().name() : "FACULTY";
+        com.dypiu.nba.security.CurrentUserScope scope = resolveScope(user);
+        UserRole activeRole = scope != null ? scope.getRole() : null;
+        String roleStr = activeRole != null ? activeRole.name() : "FACULTY";
 
         List<MasterProgramme> allowedProgrammes = new ArrayList<>();
         List<ProgrammeBatch> allowedBatches = new ArrayList<>();
         List<ProgrammeBatchCourse> allowedOfferings = new ArrayList<>();
 
-        if (user == null || user.getRole() == UserRole.IQAC || user.getRole() == UserRole.TRUSTEE) {
+        if (user == null || activeRole == UserRole.IQAC || activeRole == UserRole.TRUSTEE) {
             allowedProgrammes = masterProgrammeRepository.findAll();
             allowedBatches = programmeBatchRepository.findAll();
             allowedOfferings = programmeBatchCourseRepository.findAll();
-        } else if (user.getRole() == UserRole.DIRECTOR || user.getRole() == UserRole.SCHOOL_PROGRAMME_COORDINATOR) {
-            if (user.getSchoolId() != null) {
-                List<Department> depts = departmentRepository.findBySchoolId(user.getSchoolId());
+        } else if (activeRole == UserRole.DIRECTOR || activeRole == UserRole.SCHOOL_PROGRAMME_COORDINATOR) {
+            if (scope.getSchoolId() != null) {
+                List<Department> depts = departmentRepository.findBySchoolId(scope.getSchoolId());
                 Set<String> deptIds = depts.stream().map(Department::getId).collect(Collectors.toSet());
                 allowedProgrammes = masterProgrammeRepository.findAll().stream().filter(p -> deptIds.contains(p.getDepartmentId())).collect(Collectors.toList());
             } else {
@@ -388,8 +422,8 @@ public class ReportAccessService {
             allowedBatches = programmeBatchRepository.findAll().stream().filter(b -> progIds.contains(b.getMasterProgrammeId())).collect(Collectors.toList());
             Set<String> batchIds = allowedBatches.stream().map(ProgrammeBatch::getId).collect(Collectors.toSet());
             allowedOfferings = programmeBatchCourseRepository.findAll().stream().filter(o -> batchIds.contains(o.getProgrammeBatchId())).collect(Collectors.toList());
-        } else if (user.getRole() == UserRole.HOD) {
-            String deptId = user.getDepartmentId();
+        } else if (activeRole == UserRole.HOD) {
+            String deptId = scope.getDepartmentId();
             if (deptId == null && user.getEmail() != null) {
                 List<Department> hodDepts = departmentRepository.findByHodEmailIgnoreCase(user.getEmail());
                 if (!hodDepts.isEmpty()) deptId = hodDepts.get(0).getId();
@@ -400,7 +434,7 @@ public class ReportAccessService {
             allowedBatches = programmeBatchRepository.findAll().stream().filter(b -> progIds.contains(b.getMasterProgrammeId())).collect(Collectors.toList());
             Set<String> batchIds = allowedBatches.stream().map(ProgrammeBatch::getId).collect(Collectors.toSet());
             allowedOfferings = programmeBatchCourseRepository.findAll().stream().filter(o -> batchIds.contains(o.getProgrammeBatchId())).collect(Collectors.toList());
-        } else if (user.getRole() == UserRole.PROGRAMME_COORDINATOR) {
+        } else if (activeRole == UserRole.PROGRAMME_COORDINATOR) {
             allowedProgrammes = masterProgrammeRepository.findAll().stream()
                     .filter(p -> (user.getEmail() != null && user.getEmail().equalsIgnoreCase(p.getCoordinatorEmail())) || (user.getName() != null && user.getName().equalsIgnoreCase(p.getCoordinator())))
                     .collect(Collectors.toList());
@@ -408,7 +442,7 @@ public class ReportAccessService {
             allowedBatches = programmeBatchRepository.findAll().stream().filter(b -> progIds.contains(b.getMasterProgrammeId())).collect(Collectors.toList());
             Set<String> batchIds = allowedBatches.stream().map(ProgrammeBatch::getId).collect(Collectors.toSet());
             allowedOfferings = programmeBatchCourseRepository.findAll().stream().filter(o -> batchIds.contains(o.getProgrammeBatchId())).collect(Collectors.toList());
-        } else if (user.getRole() == UserRole.FACULTY) {
+        } else if (activeRole == UserRole.FACULTY) {
             List<ProgrammeBatchCourse> offerings = programmeBatchCourseRepository.findAll().stream()
                     .filter(o -> o.getCourseCoordinatorId() != null && Objects.equals(o.getCourseCoordinatorId(), user.getId()))
                     .collect(Collectors.toList());
