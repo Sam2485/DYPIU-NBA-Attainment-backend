@@ -464,7 +464,7 @@ public class AttainmentReportService {
                 report4PO.add(ProgrammeBatchAttainmentReportDto.Report4PoRow.builder()
                         .poCode(code).statement(item.getOutcomeStatement() != null ? item.getOutcomeStatement() : "Programme Outcome " + code)
                         .targetLevel(target).directAttainment(item.getDirectAttainment()).indirectAttainment(item.getIndirectAttainment()).finalAttainment(finalVal).targetMet(targetMet).observation(obs).build());
-                if (finalVal != null) { sumOverall = sumOverall.add(finalVal); countOverall++; }
+                if (finalVal != null && finalVal.compareTo(BigDecimal.ZERO) > 0) { sumOverall = sumOverall.add(finalVal); countOverall++; }
             }
         }
         if (calcResult.getOverallAttainment() != null && calcResult.getOverallAttainment().getPsos() != null) {
@@ -478,7 +478,7 @@ public class AttainmentReportService {
                 report4PSO.add(ProgrammeBatchAttainmentReportDto.Report4PsoRow.builder()
                         .psoCode(code).statement(item.getOutcomeStatement() != null ? item.getOutcomeStatement() : "Programme Specific Outcome " + code)
                         .targetLevel(target).directAttainment(item.getDirectAttainment()).indirectAttainment(item.getIndirectAttainment()).finalAttainment(finalVal).targetMet(targetMet).observation(obs).build());
-                if (finalVal != null) { sumOverall = sumOverall.add(finalVal); countOverall++; }
+                if (finalVal != null && finalVal.compareTo(BigDecimal.ZERO) > 0) { sumOverall = sumOverall.add(finalVal); countOverall++; }
             }
         }
 

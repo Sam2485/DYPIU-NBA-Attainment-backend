@@ -364,8 +364,10 @@ public class AttainmentController {
             for (ProgrammeBatchAttainmentReportDto.Report3PoRow r : report.getReport3IndirectAttainmentPO()) {
                 if (r.getPoCode() != null && r.getIndirectAttainmentLevel() != null) {
                     avgIndirectAttainment.put(r.getPoCode().toUpperCase(), r.getIndirectAttainmentLevel());
-                    sum = sum.add(r.getIndirectAttainmentLevel());
-                    count++;
+                    if (r.getIndirectAttainmentLevel().compareTo(BigDecimal.ZERO) > 0) {
+                        sum = sum.add(r.getIndirectAttainmentLevel());
+                        count++;
+                    }
                 }
             }
         }
@@ -373,8 +375,10 @@ public class AttainmentController {
             for (ProgrammeBatchAttainmentReportDto.Report3PsoRow r : report.getReport3IndirectAttainmentPSO()) {
                 if (r.getPsoCode() != null && r.getIndirectAttainmentLevel() != null) {
                     avgIndirectAttainment.put(r.getPsoCode().toUpperCase(), r.getIndirectAttainmentLevel());
-                    sum = sum.add(r.getIndirectAttainmentLevel());
-                    count++;
+                    if (r.getIndirectAttainmentLevel().compareTo(BigDecimal.ZERO) > 0) {
+                        sum = sum.add(r.getIndirectAttainmentLevel());
+                        count++;
+                    }
                 }
             }
         }
@@ -467,12 +471,24 @@ public class AttainmentController {
             }
         }
 
+        BigDecimal positiveOverallSum = BigDecimal.ZERO;
+        int positiveOverallCount = 0;
+        for (BigDecimal val : finalAttainments.values()) {
+            if (val != null && val.compareTo(BigDecimal.ZERO) > 0) {
+                positiveOverallSum = positiveOverallSum.add(val);
+                positiveOverallCount++;
+            }
+        }
+        BigDecimal overallProgrammeAttainment = positiveOverallCount > 0
+                ? positiveOverallSum.divide(BigDecimal.valueOf(positiveOverallCount), 2, java.math.RoundingMode.HALF_UP)
+                : BigDecimal.ZERO;
+
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("averageMappingStrength", avgMappingStrength);
         result.put("averageDirectAttainment", avgDirectAttainment);
         result.put("averageIndirectAttainment", avgIndirectAttainment);
         result.put("finalAttainments", finalAttainments);
-        result.put("overallProgrammeAttainment", report.getOverallProgrammeAttainment());
+        result.put("overallProgrammeAttainment", overallProgrammeAttainment);
 
         return ResponseEntity.ok(ApiResponse.builder()
                 .success(true)

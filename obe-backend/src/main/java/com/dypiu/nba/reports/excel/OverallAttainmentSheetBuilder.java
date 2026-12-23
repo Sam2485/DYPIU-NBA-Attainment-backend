@@ -151,6 +151,59 @@ public class OverallAttainmentSheetBuilder {
         RegionUtil.setBorderLeft(BorderStyle.THIN, yearRegion, sheet);
         RegionUtil.setBorderRight(BorderStyle.THIN, yearRegion, sheet);
 
+        // Scalar Summary Row: Overall Programme Attainment across all PO/PSO (> 0)
+        BigDecimal overallProgVal = (sec != null) ? sec.getOverallProgrammeAttainment() : null;
+        if (overallProgVal == null || overallProgVal.compareTo(BigDecimal.ZERO) <= 0) {
+            BigDecimal posSum = BigDecimal.ZERO;
+            int posCount = 0;
+            if (finalValues != null) {
+                for (String code : poCodes) {
+                    BigDecimal v = finalValues.get(code);
+                    if (v != null && v.compareTo(BigDecimal.ZERO) > 0) {
+                        posSum = posSum.add(v);
+                        posCount++;
+                    }
+                }
+                for (String code : psoCodes) {
+                    BigDecimal v = finalValues.get(code);
+                    if (v != null && v.compareTo(BigDecimal.ZERO) > 0) {
+                        posSum = posSum.add(v);
+                        posCount++;
+                    }
+                }
+            }
+            overallProgVal = posCount > 0
+                    ? posSum.divide(BigDecimal.valueOf(posCount), 2, java.math.RoundingMode.HALF_UP)
+                    : null;
+        }
+        int overallRowIdx = startRow + 7;
+        Row overallRow = sheet.createRow(overallRowIdx);
+        overallRow.setHeightInPoints(22.0f);
+        createCell(overallRow, 0, "Overall Programme Attainment", blueLeft);
+        createCell(overallRow, 1, "", blueLeft);
+        CellRangeAddress overallLabelRegion = new CellRangeAddress(overallRowIdx, overallRowIdx, 0, 1);
+        sheet.addMergedRegion(overallLabelRegion);
+        RegionUtil.setBorderTop(BorderStyle.THIN, overallLabelRegion, sheet);
+        RegionUtil.setBorderBottom(BorderStyle.THIN, overallLabelRegion, sheet);
+        RegionUtil.setBorderLeft(BorderStyle.THIN, overallLabelRegion, sheet);
+        RegionUtil.setBorderRight(BorderStyle.THIN, overallLabelRegion, sheet);
+
+        if (totalCols > 2) {
+            fillNumCell(overallRow, 2, overallProgVal, blueCenter);
+            for (int c = 3; c < totalCols; c++) {
+                Cell blank = overallRow.createCell(c);
+                blank.setCellStyle(blueCenter);
+            }
+            if (totalCols - 1 > 2) {
+                CellRangeAddress ovValRegion = new CellRangeAddress(overallRowIdx, overallRowIdx, 2, totalCols - 1);
+                sheet.addMergedRegion(ovValRegion);
+                RegionUtil.setBorderTop(BorderStyle.THIN, ovValRegion, sheet);
+                RegionUtil.setBorderBottom(BorderStyle.THIN, ovValRegion, sheet);
+                RegionUtil.setBorderLeft(BorderStyle.THIN, ovValRegion, sheet);
+                RegionUtil.setBorderRight(BorderStyle.THIN, ovValRegion, sheet);
+            }
+        }
+
         // Freeze Panes & Repeating Rows
         sheet.createFreezePane(0, startRow + 1);
         sheet.setRepeatingRows(CellRangeAddress.valueOf("1:" + (startRow + 1)));
@@ -168,7 +221,7 @@ public class OverallAttainmentSheetBuilder {
         sheet.setMargin(Sheet.RightMargin, 0.25);
         sheet.setMargin(Sheet.TopMargin, 0.5);
         sheet.setMargin(Sheet.BottomMargin, 0.5);
-        wb.setPrintArea(wb.getSheetIndex(sheet), 0, totalCols - 1, 0, startRow + 6);
+        wb.setPrintArea(wb.getSheetIndex(sheet), 0, totalCols - 1, 0, overallRowIdx);
 
         // Column Proportional Widths matching reference
         sheet.setColumnWidth(0, (int) (22.0 * 256));
@@ -188,7 +241,7 @@ public class OverallAttainmentSheetBuilder {
 
     private static void fillNumCell(Row row, int col, BigDecimal val, CellStyle style) {
         Cell c = row.createCell(col);
-        if (val != null) {
+        if (val != null && val.compareTo(BigDecimal.ZERO) > 0) {
             c.setCellValue(val.doubleValue());
         } else {
             c.setCellValue("—");

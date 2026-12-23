@@ -205,7 +205,7 @@ public class PsoMappingSheetBuilder {
                 // Cols 3 to 2 + numCO: Keywords from respective CO
                 for (int j = 0; j < numCO; j++) {
                     CourseOutcomeOrderHelper.CourseOutcomeItem coItem = coItems.get(j);
-                    String kw = (comp != null && comp.coKeywords != null) ? registry.lookupValue(comp.coKeywords, coItem) : null;
+                    String kw = (comp != null && comp.coKeywords != null) ? registry.lookupExactValue(comp.coKeywords, coItem) : null;
                     Cell cellKw = getOrCreateCell(r, 3 + j);
                     if (kw != null && !kw.isBlank()) {
                         cellKw.setCellValue(kw.trim());
@@ -222,9 +222,9 @@ public class PsoMappingSheetBuilder {
                 // Cols 4 + numCO to 3 + 2 * numCO: Y or N
                 for (int j = 0; j < numCO; j++) {
                     CourseOutcomeOrderHelper.CourseOutcomeItem coItem = coItems.get(j);
-                    String yn = (comp != null && comp.coMappings != null) ? registry.lookupValue(comp.coMappings, coItem) : null;
+                    String yn = (comp != null && comp.coMappings != null) ? registry.lookupExactValue(comp.coMappings, coItem) : null;
                     if (yn == null && comp != null && comp.coKeywords != null) {
-                        String kw = registry.lookupValue(comp.coKeywords, coItem);
+                        String kw = registry.lookupExactValue(comp.coKeywords, coItem);
                         if (kw != null && !kw.isBlank()) {
                             yn = "Y";
                         }
@@ -275,8 +275,8 @@ public class PsoMappingSheetBuilder {
                 CourseOutcomeOrderHelper.CourseOutcomeItem coItem = coItems.get(j);
                 int count = 0;
                 for (CompModel c : comps) {
-                    String yn = (c.coMappings != null) ? registry.lookupValue(c.coMappings, coItem) : null;
-                    if ("Y".equalsIgnoreCase(yn) || (c.coKeywords != null && registry.lookupValue(c.coKeywords, coItem) != null && !registry.lookupValue(c.coKeywords, coItem).isBlank())) {
+                    String yn = (c.coMappings != null) ? registry.lookupExactValue(c.coMappings, coItem) : null;
+                    if ("Y".equalsIgnoreCase(yn) || (c.coKeywords != null && registry.lookupExactValue(c.coKeywords, coItem) != null && !registry.lookupExactValue(c.coKeywords, coItem).isBlank())) {
                         count++;
                     }
                 }

@@ -173,6 +173,55 @@ public class CourseOutcomeOrderHelper {
         }
 
         /**
+         * Sparse-safe lookup without positional fallback. Use for CO-to-PO/PSO
+         * keyword and mapping maps where missing keys mean "not mapped".
+         */
+        public <T> T lookupExactValue(Map<String, T> map, CourseOutcomeItem item) {
+            if (map == null || map.isEmpty() || item == null) return null;
+
+            if (item.getActualCode() != null && map.containsKey(item.getActualCode())) {
+                return map.get(item.getActualCode());
+            }
+            if (item.getAcronym() != null && map.containsKey(item.getAcronym())) {
+                return map.get(item.getAcronym());
+            }
+
+            for (Map.Entry<String, T> entry : map.entrySet()) {
+                String k = entry.getKey();
+                if (k != null && (k.equalsIgnoreCase(item.getActualCode()) || k.equalsIgnoreCase(item.getAcronym()))) {
+                    return entry.getValue();
+                }
+            }
+
+            String normActual = item.getActualCode() != null ? item.getActualCode().replaceAll("[^a-zA-Z0-9]", "").toLowerCase() : "";
+            String normAcronym = item.getAcronym() != null ? item.getAcronym().replaceAll("[^a-zA-Z0-9]", "").toLowerCase() : "";
+            for (Map.Entry<String, T> entry : map.entrySet()) {
+                String k = entry.getKey();
+                if (k != null) {
+                    String normK = k.replaceAll("[^a-zA-Z0-9]", "").toLowerCase();
+                    if ((!normActual.isEmpty() && normK.equals(normActual))
+                            || (!normAcronym.isEmpty() && normK.equals(normAcronym))) {
+                        return entry.getValue();
+                    }
+                }
+            }
+
+            int oneBasedIndex = item.getIndex() + 1;
+            String indexStr = String.valueOf(oneBasedIndex);
+            for (Map.Entry<String, T> entry : map.entrySet()) {
+                String k = entry.getKey();
+                if (k != null) {
+                    String normK = k.replaceAll("[^a-zA-Z0-9]", "").toLowerCase();
+                    if (normK.equals(indexStr) || normK.equals("co" + indexStr) || normK.endsWith("co" + indexStr) || normK.equals("q" + indexStr)) {
+                        return entry.getValue();
+                    }
+                }
+            }
+
+            return null;
+        }
+
+        /**
          * Look up a value by CO index from a map keyed by either actual code, acronym, or position.
          */
         public <T> T lookupValue(Map<String, T> map, int index) {

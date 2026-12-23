@@ -1186,13 +1186,33 @@ public class AttainmentCalculationService {
         return calculateExaminationAttainment(offeringId, payload);
     }
 
+    public void invalidateCourseAttainmentCaches(String courseOfferingOrMasterCourseId) {
+        String offeringId = resolveOfferingId(courseOfferingOrMasterCourseId);
+        if (offeringId == null || offeringId.isBlank()) return;
+        examinationAttainmentStore.remove(offeringId);
+        surveyAttainmentStore.remove(offeringId);
+        if (analyticsService != null) {
+            analyticsService.invalidateCoIndirectEvidenceCache(offeringId);
+        }
+    }
+
     @Transactional(readOnly = true, noRollbackFor = Exception.class)
     public ExaminationAttainmentResultDto getExaminationAttainment(String courseOfferingOrMasterCourseId) {
         log.debug("[AttainmentCalculationService] getExaminationAttainment called | courseOfferingOrMasterCourseId: " + courseOfferingOrMasterCourseId);
         String offeringId = resolveOfferingId(courseOfferingOrMasterCourseId);
+        AttainmentConfiguration approvedCfg = getApprovedAttainmentConfig(offeringId);
+        boolean hasApprovedConfig = approvedCfg != null
+                && (approvedCfg.getStatus() == AttainmentConfigStatus.APPROVED || approvedCfg.getApprovedAt() != null);
+        BigDecimal approvedThreshold = (approvedCfg != null && approvedCfg.getDirectThreshold() != null)
+                ? approvedCfg.getDirectThreshold()
+                : new BigDecimal("60.00");
+
         if (examinationAttainmentStore.containsKey(offeringId)) {
             ExaminationAttainmentResultDto cached = examinationAttainmentStore.get(offeringId);
-            if (cached != null && cached.getStudentMarks() != null && !cached.getStudentMarks().isEmpty()) {
+            boolean thresholdStale = hasApprovedConfig
+                    && (cached == null || cached.getThresholdPercentage() == null
+                    || cached.getThresholdPercentage().compareTo(approvedThreshold) != 0);
+            if (!thresholdStale && cached != null && cached.getStudentMarks() != null && !cached.getStudentMarks().isEmpty()) {
                 return cached;
             }
         }
@@ -1228,12 +1248,13 @@ public class AttainmentCalculationService {
                         .build());
             }
 
-            BigDecimal threshold = getApprovedAttainmentConfig(offeringId).getDirectThreshold();
-            if (threshold == null) threshold = new BigDecimal("60.00");
-            Optional<UploadedDocument> docOpt = uploadedDocumentRepository
-                    .findFirstByProgrammeBatchCourseIdAndDocumentTypeOrderByUploadedAtDesc(offeringId, DocumentType.EXAMINATION);
-            if (docOpt.isPresent() && docOpt.get().getThresholdPercentage() != null) {
-                threshold = docOpt.get().getThresholdPercentage();
+            BigDecimal threshold = approvedThreshold;
+            if (!hasApprovedConfig) {
+                Optional<UploadedDocument> docOpt = uploadedDocumentRepository
+                        .findFirstByProgrammeBatchCourseIdAndDocumentTypeOrderByUploadedAtDesc(offeringId, DocumentType.EXAMINATION);
+                if (docOpt.isPresent() && docOpt.get().getThresholdPercentage() != null) {
+                    threshold = docOpt.get().getThresholdPercentage();
+                }
             }
 
             ExaminationMarksPayloadDto payload = ExaminationMarksPayloadDto.builder()
@@ -2796,15 +2817,29 @@ public class AttainmentCalculationService {
                 : combinedExitScores;
 
         List<ProgrammeAttainmentResultDto.OutcomeAttainmentItem> poOverallList = new ArrayList<>();
+        Map<String, ProgrammeAttainmentResultDto.OutcomeDirectItem> poDirectByCode = new LinkedHashMap<>();
         for (ProgrammeAttainmentResultDto.OutcomeDirectItem d : poDirectBreakdown) {
-            String code = d.getPoCode();
-            BigDecimal direct = d.getOverallAverage();
-            BigDecimal indirect = consolidatedIndirectMap.getOrDefault(code.toUpperCase(), exitSurveyPoMap.getOrDefault(code.toUpperCase(), BigDecimal.ZERO));
+            if (d.getPoCode() != null && !d.getPoCode().isBlank()) {
+                poDirectByCode.put(d.getPoCode().toUpperCase(), d);
+            }
+        }
+        Set<String> allPoOverallCodes = new LinkedHashSet<>(poDirectByCode.keySet());
+        for (String indCode : consolidatedIndirectMap.keySet()) {
+            if (indCode != null && indCode.toUpperCase().startsWith("PO") && !indCode.toUpperCase().startsWith("PSO")) {
+                allPoOverallCodes.add(indCode.toUpperCase());
+            }
+        }
+        for (String code : allPoOverallCodes) {
+            ProgrammeAttainmentResultDto.OutcomeDirectItem d = poDirectByCode.get(code);
+            BigDecimal direct = (d != null && d.getOverallAverage() != null) ? d.getOverallAverage() : BigDecimal.ZERO;
+            BigDecimal indirect = consolidatedIndirectMap.getOrDefault(code, exitSurveyPoMap.getOrDefault(code, BigDecimal.ZERO));
+            if (indirect == null) indirect = BigDecimal.ZERO;
 
-            double overallScore = (direct.doubleValue() * 0.80) + (indirect.doubleValue() * 0.20);
-            BigDecimal overall = BigDecimal.valueOf(overallScore).setScale(2, RoundingMode.HALF_UP);
+            BigDecimal overall = direct.multiply(new BigDecimal("0.80"))
+                    .add(indirect.multiply(new BigDecimal("0.20")))
+                    .setScale(2, RoundingMode.HALF_UP);
 
-            BigDecimal target = targetMap.getOrDefault(code.toUpperCase(), new BigDecimal("2.50"));
+            BigDecimal target = targetMap.getOrDefault(code, new BigDecimal("2.50"));
             BigDecimal pct = target.compareTo(BigDecimal.ZERO) > 0
                     ? overall.divide(target, 4, RoundingMode.HALF_UP).multiply(new BigDecimal("100")).setScale(2, RoundingMode.HALF_UP)
                     : BigDecimal.ZERO;
@@ -2813,12 +2848,12 @@ public class AttainmentCalculationService {
             String obs = String.format("%s%% Target %s", pct, achieved ? "Achieved" : "Not Achieved");
 
             List<String> actions = Collections.emptyList();
-
-            String statement = poStatementMap.getOrDefault(code.toUpperCase(), "Programme Outcome " + code);
+            String displayCode = d != null ? d.getPoCode() : code;
+            String statement = poStatementMap.getOrDefault(code, "Programme Outcome " + displayCode);
 
             poOverallList.add(ProgrammeAttainmentResultDto.OutcomeAttainmentItem.builder()
-                    .poCode(code)
-                    .outcomeCode(code)
+                    .poCode(displayCode)
+                    .outcomeCode(displayCode)
                     .outcomeStatement(statement)
                     .directAttainment(direct)
                     .indirectAttainment(indirect)
@@ -2831,15 +2866,29 @@ public class AttainmentCalculationService {
         }
 
         List<ProgrammeAttainmentResultDto.OutcomeAttainmentItem> psoOverallList = new ArrayList<>();
+        Map<String, ProgrammeAttainmentResultDto.OutcomeDirectItem> psoDirectByCode = new LinkedHashMap<>();
         for (ProgrammeAttainmentResultDto.OutcomeDirectItem d : psoDirectBreakdown) {
-            String code = d.getPsoCode();
-            BigDecimal direct = d.getOverallAverage();
-            BigDecimal indirect = consolidatedIndirectMap.getOrDefault(code.toUpperCase(), exitSurveyPsoMap.getOrDefault(code.toUpperCase(), BigDecimal.ZERO));
+            if (d.getPsoCode() != null && !d.getPsoCode().isBlank()) {
+                psoDirectByCode.put(d.getPsoCode().toUpperCase(), d);
+            }
+        }
+        Set<String> allPsoOverallCodes = new LinkedHashSet<>(psoDirectByCode.keySet());
+        for (String indCode : consolidatedIndirectMap.keySet()) {
+            if (indCode != null && indCode.toUpperCase().startsWith("PSO")) {
+                allPsoOverallCodes.add(indCode.toUpperCase());
+            }
+        }
+        for (String code : allPsoOverallCodes) {
+            ProgrammeAttainmentResultDto.OutcomeDirectItem d = psoDirectByCode.get(code);
+            BigDecimal direct = (d != null && d.getOverallAverage() != null) ? d.getOverallAverage() : BigDecimal.ZERO;
+            BigDecimal indirect = consolidatedIndirectMap.getOrDefault(code, exitSurveyPsoMap.getOrDefault(code, BigDecimal.ZERO));
+            if (indirect == null) indirect = BigDecimal.ZERO;
 
-            double overallScore = (direct.doubleValue() * 0.80) + (indirect.doubleValue() * 0.20);
-            BigDecimal overall = BigDecimal.valueOf(overallScore).setScale(2, RoundingMode.HALF_UP);
+            BigDecimal overall = direct.multiply(new BigDecimal("0.80"))
+                    .add(indirect.multiply(new BigDecimal("0.20")))
+                    .setScale(2, RoundingMode.HALF_UP);
 
-            BigDecimal target = targetMap.getOrDefault(code.toUpperCase(), new BigDecimal("2.50"));
+            BigDecimal target = targetMap.getOrDefault(code, new BigDecimal("2.50"));
             BigDecimal pct = target.compareTo(BigDecimal.ZERO) > 0
                     ? overall.divide(target, 4, RoundingMode.HALF_UP).multiply(new BigDecimal("100")).setScale(2, RoundingMode.HALF_UP)
                     : BigDecimal.ZERO;
@@ -2848,11 +2897,12 @@ public class AttainmentCalculationService {
             String obs = String.format("%s%% Target %s", pct, achieved ? "Achieved" : "Not Achieved");
 
             List<String> actions = Collections.emptyList();
-            String statement = psoStatementMap.getOrDefault(code.toUpperCase(), "Programme Specific Outcome " + code);
+            String displayCode = d != null ? d.getPsoCode() : code;
+            String statement = psoStatementMap.getOrDefault(code, "Programme Specific Outcome " + displayCode);
 
             psoOverallList.add(ProgrammeAttainmentResultDto.OutcomeAttainmentItem.builder()
-                    .psoCode(code)
-                    .outcomeCode(code)
+                    .psoCode(displayCode)
+                    .outcomeCode(displayCode)
                     .outcomeStatement(statement)
                     .directAttainment(direct)
                     .indirectAttainment(indirect)

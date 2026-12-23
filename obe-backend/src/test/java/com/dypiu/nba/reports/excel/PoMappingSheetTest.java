@@ -213,6 +213,32 @@ class PoMappingSheetTest {
         }
     }
 
+    @Test
+    @DisplayName("Case D: Sparse CO keyword mappings only populate mapped CO columns (no positional leakage)")
+    void testCaseD_SparseKeywordMappingNoLeakage() throws Exception {
+        CourseAttainmentSnapshot snapshot = createSnapshot(3, 1, 1);
+        CourseAttainmentSnapshot.CompetencyDetailRow comp = snapshot.getPoDetails().get(0).getCompetencies().get(0);
+        comp.setCoKeywords(new LinkedHashMap<>(Map.of("CO2", "Design")));
+        comp.setCoMappings(new LinkedHashMap<>(Map.of("CO2", "Y")));
+
+        byte[] bytes = renderer.renderCourseAttainment(snapshot);
+        assertNotNull(bytes);
+
+        try (Workbook wb = new XSSFWorkbook(new ByteArrayInputStream(bytes))) {
+            Sheet sheet = wb.getSheetAt(1);
+            // Row 7 is the first competency row
+            // Keyword columns for 3 COs: CO1=col 3, CO2=col 4, CO3=col 5
+            assertEquals("", getCellString(sheet, 7, 3));
+            assertEquals("Design", getCellString(sheet, 7, 4));
+            assertEquals("", getCellString(sheet, 7, 5));
+
+            // Y/N columns for 3 COs: CO1=col 7, CO2=col 8, CO3=col 9
+            assertEquals("", getCellString(sheet, 7, 7));
+            assertEquals("Y", getCellString(sheet, 7, 8));
+            assertEquals("", getCellString(sheet, 7, 9));
+        }
+    }
+
     // Helper methods
     private void assertWidthClose(double expected, double actual) {
         assertEquals(expected, actual, 0.5, "Column width mismatch");

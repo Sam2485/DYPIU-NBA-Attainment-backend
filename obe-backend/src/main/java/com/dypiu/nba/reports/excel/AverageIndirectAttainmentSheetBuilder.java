@@ -245,6 +245,64 @@ public class AverageIndirectAttainmentSheetBuilder {
             c.setCellStyle(summaryPso);
         }
 
+        // Scalar Summary Row: Overall Average Attainment (Indirect) across all PO/PSO (> 0)
+        BigDecimal overallIndirectVal = (section != null) ? section.getOverallIndirectAttainment() : null;
+        if (overallIndirectVal == null || overallIndirectVal.compareTo(BigDecimal.ZERO) <= 0) {
+            BigDecimal posSum = BigDecimal.ZERO;
+            int posCount = 0;
+            for (String code : poCodes) {
+                BigDecimal v = avgMap.get(code);
+                if (v != null && v.compareTo(BigDecimal.ZERO) > 0) {
+                    posSum = posSum.add(v);
+                    posCount++;
+                }
+            }
+            for (String code : psoCodes) {
+                BigDecimal v = avgMap.get(code);
+                if (v != null && v.compareTo(BigDecimal.ZERO) > 0) {
+                    posSum = posSum.add(v);
+                    posCount++;
+                }
+            }
+            overallIndirectVal = posCount > 0
+                    ? posSum.divide(BigDecimal.valueOf(posCount), 2, java.math.RoundingMode.HALF_UP)
+                    : null;
+        }
+        int overallRowIdx = rowIdx + 1;
+        Row overallRow = sheet.createRow(overallRowIdx);
+        overallRow.setHeightInPoints(22.0f);
+        createCell(overallRow, 0, "Overall Average Attainment (Indirect)", summaryTitle);
+        createCell(overallRow, 1, "", summaryTitle);
+        createCell(overallRow, 2, "", summaryTitle);
+        CellRangeAddress overallLabelRegion = new CellRangeAddress(overallRowIdx, overallRowIdx, 0, 2);
+        sheet.addMergedRegion(overallLabelRegion);
+        RegionUtil.setBorderTop(BorderStyle.THIN, overallLabelRegion, sheet);
+        RegionUtil.setBorderBottom(BorderStyle.THIN, overallLabelRegion, sheet);
+        RegionUtil.setBorderLeft(BorderStyle.THIN, overallLabelRegion, sheet);
+        RegionUtil.setBorderRight(BorderStyle.THIN, overallLabelRegion, sheet);
+
+        if (totalCols > 3) {
+            Cell ovCell = overallRow.createCell(3);
+            if (overallIndirectVal != null && overallIndirectVal.compareTo(BigDecimal.ZERO) > 0) {
+                ovCell.setCellValue(overallIndirectVal.doubleValue());
+            } else {
+                ovCell.setCellValue("—");
+            }
+            ovCell.setCellStyle(summaryPo);
+            for (int c = 4; c < totalCols; c++) {
+                Cell blank = overallRow.createCell(c);
+                blank.setCellStyle(summaryPo);
+            }
+            if (totalCols - 1 > 3) {
+                CellRangeAddress ovValRegion = new CellRangeAddress(overallRowIdx, overallRowIdx, 3, totalCols - 1);
+                sheet.addMergedRegion(ovValRegion);
+                RegionUtil.setBorderTop(BorderStyle.THIN, ovValRegion, sheet);
+                RegionUtil.setBorderBottom(BorderStyle.THIN, ovValRegion, sheet);
+                RegionUtil.setBorderLeft(BorderStyle.THIN, ovValRegion, sheet);
+                RegionUtil.setBorderRight(BorderStyle.THIN, ovValRegion, sheet);
+            }
+        }
+
         // Freeze Pane & Repeating Rows
         sheet.createFreezePane(0, startRow + 1);
         sheet.setRepeatingRows(CellRangeAddress.valueOf("1:" + (startRow + 1)));
@@ -262,7 +320,7 @@ public class AverageIndirectAttainmentSheetBuilder {
         sheet.setMargin(Sheet.RightMargin, 0.25);
         sheet.setMargin(Sheet.TopMargin, 0.5);
         sheet.setMargin(Sheet.BottomMargin, 0.5);
-        wb.setPrintArea(wb.getSheetIndex(sheet), 0, totalCols - 1, 0, rowIdx);
+        wb.setPrintArea(wb.getSheetIndex(sheet), 0, totalCols - 1, 0, overallRowIdx);
 
         // Column Proportional Widths matching reference
         sheet.setColumnWidth(0, (int) (12.0 * 256));
