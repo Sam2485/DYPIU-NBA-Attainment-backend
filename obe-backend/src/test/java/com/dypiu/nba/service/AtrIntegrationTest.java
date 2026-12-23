@@ -163,6 +163,10 @@ public class AtrIntegrationTest {
 
     @Test
     void testSubmitCourseAtr_StatusTransition() {
+        ProgrammeBatchCourse offering = programmeBatchCourseRepository.findById(offeringId).orElseThrow();
+        offering.setStatus("COMPLETED");
+        programmeBatchCourseRepository.save(offering);
+
         CourseAtr submitted = atrService.submitCourseAtr(offeringId, "Dr. Faculty");
         assertNotNull(submitted);
         assertEquals(CourseAtrStatus.SUBMITTED_FOR_VERIFICATION, submitted.getStatus());
