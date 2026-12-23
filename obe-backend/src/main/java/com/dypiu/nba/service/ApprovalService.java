@@ -39,6 +39,10 @@ public class ApprovalService {
     private final NotificationService notificationService;
     private final UserRepository userRepository;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    @org.springframework.context.annotation.Lazy
+    private AttainmentCalculationService attainmentCalculationService;
+
     private boolean isSameApprovalCategory(ApprovalType a, ApprovalType b) {
         if (a == b) return true;
         if (a == null || b == null) return false;
@@ -1056,6 +1060,9 @@ public class ApprovalService {
                     if (status == ApprovalStatus.APPROVED) {
                         cfg.setStatus(AttainmentConfigStatus.APPROVED);
                         cfg.snapshotToApproved(verifierName != null ? verifierName : req.getApprovedBy());
+                        if (attainmentCalculationService != null) {
+                            attainmentCalculationService.invalidateCourseAttainmentCaches(batchCourseId);
+                        }
                     } else if (status == ApprovalStatus.REVISION_REQUESTED || status == ApprovalStatus.REJECTED || status == ApprovalStatus.NEEDS_REVISION) {
                         cfg.setStatus(AttainmentConfigStatus.REVISION_REQUESTED);
                     } else if (status == ApprovalStatus.PENDING || status == ApprovalStatus.SUBMITTED || status == ApprovalStatus.PENDING_APPROVAL) {

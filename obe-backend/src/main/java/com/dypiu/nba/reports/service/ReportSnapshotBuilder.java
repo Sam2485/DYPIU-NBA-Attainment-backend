@@ -86,6 +86,26 @@ public class ReportSnapshotBuilder {
                 if (r.getPsoValues() != null) psoCodeSet.addAll(r.getPsoValues().keySet());
             });
         }
+        if (report.getReport3IndirectAttainmentPO() != null) {
+            report.getReport3IndirectAttainmentPO().forEach(r -> {
+                if (r.getPoCode() != null) poCodeSet.add(r.getPoCode().toUpperCase());
+            });
+        }
+        if (report.getReport3IndirectAttainmentPSO() != null) {
+            report.getReport3IndirectAttainmentPSO().forEach(r -> {
+                if (r.getPsoCode() != null) psoCodeSet.add(r.getPsoCode().toUpperCase());
+            });
+        }
+        if (report.getReport4OverallAttainmentPO() != null) {
+            report.getReport4OverallAttainmentPO().forEach(r -> {
+                if (r.getPoCode() != null) poCodeSet.add(r.getPoCode().toUpperCase());
+            });
+        }
+        if (report.getReport4OverallAttainmentPSO() != null) {
+            report.getReport4OverallAttainmentPSO().forEach(r -> {
+                if (r.getPsoCode() != null) psoCodeSet.add(r.getPsoCode().toUpperCase());
+            });
+        }
 
         List<String> sortedPoCodes = poCodeSet.stream()
                 .sorted((a, b) -> extractNumber(a) - extractNumber(b))
@@ -192,8 +212,10 @@ public class ReportSnapshotBuilder {
             for (ProgrammeBatchAttainmentReportDto.Report3PoRow r : report.getReport3IndirectAttainmentPO()) {
                 if (r.getPoCode() != null && r.getIndirectAttainmentLevel() != null) {
                     avgIndirectAttainment.put(r.getPoCode().toUpperCase(), r.getIndirectAttainmentLevel());
-                    indirectSum = indirectSum.add(r.getIndirectAttainmentLevel());
-                    indirectCount++;
+                    if (r.getIndirectAttainmentLevel().compareTo(BigDecimal.ZERO) > 0) {
+                        indirectSum = indirectSum.add(r.getIndirectAttainmentLevel());
+                        indirectCount++;
+                    }
                 }
             }
         }
@@ -201,8 +223,10 @@ public class ReportSnapshotBuilder {
             for (ProgrammeBatchAttainmentReportDto.Report3PsoRow r : report.getReport3IndirectAttainmentPSO()) {
                 if (r.getPsoCode() != null && r.getIndirectAttainmentLevel() != null) {
                     avgIndirectAttainment.put(r.getPsoCode().toUpperCase(), r.getIndirectAttainmentLevel());
-                    indirectSum = indirectSum.add(r.getIndirectAttainmentLevel());
-                    indirectCount++;
+                    if (r.getIndirectAttainmentLevel().compareTo(BigDecimal.ZERO) > 0) {
+                        indirectSum = indirectSum.add(r.getIndirectAttainmentLevel());
+                        indirectCount++;
+                    }
                 }
             }
         }
@@ -297,6 +321,18 @@ public class ReportSnapshotBuilder {
             }
         }
 
+        BigDecimal positiveOverallSum = BigDecimal.ZERO;
+        int positiveOverallCount = 0;
+        for (BigDecimal val : finalAttainments.values()) {
+            if (val != null && val.compareTo(BigDecimal.ZERO) > 0) {
+                positiveOverallSum = positiveOverallSum.add(val);
+                positiveOverallCount++;
+            }
+        }
+        BigDecimal resolvedOverallProgrammeAttainment = positiveOverallCount > 0
+                ? positiveOverallSum.divide(BigDecimal.valueOf(positiveOverallCount), 2, RoundingMode.HALF_UP)
+                : (report.getOverallProgrammeAttainment() != null ? report.getOverallProgrammeAttainment() : BigDecimal.ZERO);
+
         ProgrammeAttainmentSnapshot.OverallAttainmentSection section4 = ProgrammeAttainmentSnapshot.OverallAttainmentSection.builder()
                 .directWeightPercentage(new BigDecimal("80.00"))
                 .indirectWeightPercentage(new BigDecimal("20.00"))
@@ -304,7 +340,7 @@ public class ReportSnapshotBuilder {
                 .averageDirectAttainment(avgDirectAttainment)
                 .averageIndirectAttainment(avgIndirectAttainment)
                 .finalAttainments(finalAttainments)
-                .overallProgrammeAttainment(report.getOverallProgrammeAttainment() != null ? report.getOverallProgrammeAttainment() : BigDecimal.ZERO)
+                .overallProgrammeAttainment(resolvedOverallProgrammeAttainment)
                 .build();
 
         String batchYears = (batch.getStartYear() != null && batch.getEndYear() != null)
@@ -451,7 +487,7 @@ public class ReportSnapshotBuilder {
             List<PoCompetency> comps = poCompetencyRepository.findByPoIdOrderByCodeAsc(po.getId());
             comps.sort(Comparator.comparing(PoCompetency::getCode, (a, b) -> extractNumber(a) - extractNumber(b)));
 
-            Object kwObj = poKwStore.get(po.getCode());
+            Object kwObj = findStoreValueNormalized(poKwStore, po.getCode());
             List<?> kwList = (kwObj instanceof List<?>) ? (List<?>) kwObj : Collections.emptyList();
 
             List<CourseAttainmentSnapshot.CompetencyDetailRow> compRows = new ArrayList<>();
@@ -460,10 +496,7 @@ public class ReportSnapshotBuilder {
                 Map<String, String> coKeywords = new LinkedHashMap<>();
                 Map<String, String> coMappings = new LinkedHashMap<>();
 
-                Map<?, ?> kwEntry = null;
-                if (i < kwList.size() && kwList.get(i) instanceof Map<?, ?> m) {
-                    kwEntry = m;
-                }
+                Map<?, ?> kwEntry = findCompetencyKeywordEntry(kwList, comp.getCode(), i);
 
                 if (kwEntry != null && kwEntry.get("keywords") instanceof Map<?, ?> kmap) {
                     kmap.forEach((k, v) -> {
@@ -517,7 +550,7 @@ public class ReportSnapshotBuilder {
             List<PsoCompetency> comps = psoCompetencyRepository.findByPsoIdOrderByCodeAsc(pso.getId());
             comps.sort(Comparator.comparing(PsoCompetency::getCode, (a, b) -> extractNumber(a) - extractNumber(b)));
 
-            Object kwObj = psoKwStore.get(pso.getCode());
+            Object kwObj = findStoreValueNormalized(psoKwStore, pso.getCode());
             List<?> kwList = (kwObj instanceof List<?>) ? (List<?>) kwObj : Collections.emptyList();
 
             List<CourseAttainmentSnapshot.CompetencyDetailRow> compRows = new ArrayList<>();
@@ -526,10 +559,7 @@ public class ReportSnapshotBuilder {
                 Map<String, String> coKeywords = new LinkedHashMap<>();
                 Map<String, String> coMappings = new LinkedHashMap<>();
 
-                Map<?, ?> kwEntry = null;
-                if (i < kwList.size() && kwList.get(i) instanceof Map<?, ?> m) {
-                    kwEntry = m;
-                }
+                Map<?, ?> kwEntry = findCompetencyKeywordEntry(kwList, comp.getCode(), i);
 
                 if (kwEntry != null && kwEntry.get("keywords") instanceof Map<?, ?> kmap) {
                     kmap.forEach((k, v) -> {
@@ -913,6 +943,37 @@ public class ReportSnapshotBuilder {
             }
         }
         return resolveSchoolNameForProgramme(programme);
+    }
+
+    private Object findStoreValueNormalized(Map<String, Object> store, String code) {
+        if (store == null || store.isEmpty() || code == null) return null;
+        if (store.containsKey(code)) return store.get(code);
+        String normCode = code.replaceAll("[^a-zA-Z0-9]", "").toLowerCase();
+        for (Map.Entry<String, Object> entry : store.entrySet()) {
+            if (entry.getKey() != null && entry.getKey().replaceAll("[^a-zA-Z0-9]", "").toLowerCase().equals(normCode)) {
+                return entry.getValue();
+            }
+        }
+        return null;
+    }
+
+    private Map<?, ?> findCompetencyKeywordEntry(List<?> kwList, String compCode, int fallbackIndex) {
+        if (kwList == null || kwList.isEmpty()) return null;
+        if (compCode != null && !compCode.isBlank()) {
+            String normComp = compCode.replaceAll("[^a-zA-Z0-9]", "").toLowerCase();
+            for (Object item : kwList) {
+                if (item instanceof Map<?, ?> m) {
+                    Object entryCode = m.get("competencyCode") != null ? m.get("competencyCode") : m.get("code");
+                    if (entryCode != null && entryCode.toString().replaceAll("[^a-zA-Z0-9]", "").toLowerCase().equals(normComp)) {
+                        return m;
+                    }
+                }
+            }
+        }
+        if (fallbackIndex >= 0 && fallbackIndex < kwList.size() && kwList.get(fallbackIndex) instanceof Map<?, ?> m) {
+            return m;
+        }
+        return null;
     }
 
     private int extractNumber(String code) {
