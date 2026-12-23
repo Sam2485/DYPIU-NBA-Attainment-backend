@@ -255,6 +255,9 @@ public class ApprovedStateImmutabilityIntegrationTest {
 
     @Test
     void testCourseAtrImmutabilityWhenApproved() {
+        batchCourse.setStatus("COMPLETED");
+        programmeBatchCourseRepository.save(batchCourse);
+
         CourseAtr atr = CourseAtr.builder()
                 .programmeBatchCourseId(batchCourse.getId())
                 .coCode("CO1")

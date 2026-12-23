@@ -69,9 +69,14 @@ public class ApprovalService {
 
     private void resolveMissingScopeFields(ApprovalRequest req) {
         if (req == null) return;
-        String batchCourseId = req.getProgrammeBatchCourseId();
+        String batchCourseId = (req.getProgrammeBatchCourseId() != null && !req.getProgrammeBatchCourseId().isBlank())
+                ? req.getProgrammeBatchCourseId()
+                : req.getResourceId();
         if (batchCourseId != null && !batchCourseId.isBlank()) {
             programmeBatchCourseRepository.findById(batchCourseId).ifPresent(off -> {
+                if (req.getProgrammeBatchCourseId() == null || req.getProgrammeBatchCourseId().isBlank()) {
+                    req.setProgrammeBatchCourseId(off.getId());
+                }
                 if ((req.getProgrammeBatchId() == null || req.getProgrammeBatchId().isBlank()) && off.getProgrammeBatchId() != null) {
                     req.setProgrammeBatchId(off.getProgrammeBatchId());
                 }
@@ -482,6 +487,11 @@ public class ApprovalService {
         }
 
         String batchCourseId = request.getProgrammeBatchCourseId() != null ? request.getProgrammeBatchCourseId() : request.getResourceId();
+        if ((request.getProgrammeBatchCourseId() == null || request.getProgrammeBatchCourseId().isBlank())
+                && batchCourseId != null && !batchCourseId.isBlank()
+                && programmeBatchCourseRepository.existsById(batchCourseId)) {
+            request.setProgrammeBatchCourseId(batchCourseId);
+        }
         if (request.getType() == ApprovalType.COURSE_ATR && batchCourseId != null && !batchCourseId.isBlank()) {
             ProgrammeBatchCourse off = programmeBatchCourseRepository.findById(batchCourseId).orElse(null);
             if (off != null) {
@@ -1466,7 +1476,8 @@ public class ApprovalService {
                     .orElse(null);
 
             ApprovalRequest coReq = approvalRequestRepository.findAll().stream()
-                    .filter(a -> (a.getType() == ApprovalType.CO_DEFINITION || a.getType() == ApprovalType.CO_TARGETS) && (batchCourseId.equalsIgnoreCase(a.getProgrammeBatchCourseId()) || batchCourseId.equalsIgnoreCase(a.getProgrammeBatchCourseId()) || key.equalsIgnoreCase(a.getResourceId())))
+                    .filter(a -> (a.getType() == ApprovalType.CO_DEFINITION || a.getType() == ApprovalType.CO_TARGETS || a.getType() == ApprovalType.COURSE_OUTCOMES_TARGETS)
+                            && (batchCourseId.equalsIgnoreCase(a.getProgrammeBatchCourseId()) || key.equalsIgnoreCase(a.getResourceId())))
                     .max(LATEST_APPROVAL_COMPARATOR)
                     .orElse(null);
 

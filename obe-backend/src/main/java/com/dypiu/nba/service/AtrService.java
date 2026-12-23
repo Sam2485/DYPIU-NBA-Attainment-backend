@@ -689,19 +689,15 @@ public class AtrService {
         if (approvalService != null) {
             ProgrammeBatchCourse pbc = programmeBatchCourseRepository.findById(targetOfferingId).orElse(null);
             String courseName = pbc != null ? pbc.getEffectiveCourseName() : "Course ATR";
-            try {
-                approvalService.submitApprovalRequest(ApprovalRequest.builder()
-                        .type(ApprovalType.COURSE_ATR)
-                        .title("Course ATR for " + courseName)
-                        .programmeBatchCourseId(targetOfferingId)
-                        .resourceId(targetOfferingId)
-                        .masterCourseId(pbc != null ? pbc.getMasterCourseId() : null)
-                        .programmeBatchId(pbc != null ? pbc.getProgrammeBatchId() : null)
-                        .submittedBy(submittedBy)
-                        .build());
-            } catch (Exception e) {
-                log.debug("[AtrService] Approval request sync log: " + e.getMessage());
-            }
+            approvalService.submitApprovalRequest(ApprovalRequest.builder()
+                    .type(ApprovalType.COURSE_ATR)
+                    .title("Course ATR for " + courseName)
+                    .programmeBatchCourseId(targetOfferingId)
+                    .resourceId(targetOfferingId)
+                    .masterCourseId(pbc != null ? pbc.getMasterCourseId() : null)
+                    .programmeBatchId(pbc != null ? pbc.getProgrammeBatchId() : null)
+                    .submittedBy(submittedBy)
+                    .build());
         }
 
         return saved.isEmpty() ? null : saved.get(0);
