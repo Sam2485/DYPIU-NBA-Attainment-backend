@@ -653,16 +653,18 @@ public class AuthService {
                     String pName = p != null ? p.getName() : a.getMasterProgrammeId();
                     com.dypiu.nba.entity.Department d = a.getDepartmentId() != null ? departmentRepository.findById(a.getDepartmentId()).orElse(null) : null;
                     String dName = d != null ? d.getName() : null;
-                    com.dypiu.nba.entity.School s = a.getSchoolId() != null ? schoolRepository.findById(a.getSchoolId()).orElse(null) : null;
+                    String sId = a.getSchoolId() != null ? a.getSchoolId() : (d != null ? d.getSchoolId() : null);
+                    com.dypiu.nba.entity.School s = sId != null ? schoolRepository.findById(sId).orElse(null) : null;
                     String sName = s != null ? s.getName() : null;
-                    boolean isCur = ("PROGRAMME_COORDINATOR".equalsIgnoreCase(activeRole) || "PC".equalsIgnoreCase(activeRole)) && Objects.equals(activeProgId, a.getMasterProgrammeId());
+                    boolean isCur = ("PROGRAMME_COORDINATOR".equalsIgnoreCase(activeRole) || "PC".equalsIgnoreCase(activeRole))
+                            && (sId == null || Objects.equals(activeSchoolId, sId));
                     addProfileIfAbsent(profiles, seenProfileKeys, UserProfileRoleDto.builder()
                             .role("PROGRAMME_COORDINATOR")
                             .roleCode("PROGRAMME_COORDINATOR")
                             .title("Programme Coordinator")
-                            .displayName(pName != null ? "Programme Coordinator (" + pName + ")" : "Programme Coordinator")
-                            .description("Programme batch target configuration & OBE attainment tracking")
-                            .schoolId(a.getSchoolId())
+                            .displayName(sName != null ? "Programme Coordinator (" + sName + ")" : "Programme Coordinator")
+                            .description("Programme batch target configuration & OBE attainment tracking" + (sName != null ? " for " + sName : ""))
+                            .schoolId(sId)
                             .schoolName(sName)
                             .departmentId(a.getDepartmentId())
                             .departmentName(dName)
@@ -813,13 +815,13 @@ public class AuthService {
                             : user.getSchoolId();
                     String sName = resolveSchoolName(sId);
                     boolean isCur = ("PROGRAMME_COORDINATOR".equalsIgnoreCase(activeRole) || "PC".equalsIgnoreCase(activeRole))
-                            && (mProgId == null || activeProgId == null || Objects.equals(activeProgId, mProgId));
+                            && (sId == null || Objects.equals(activeSchoolId, sId));
                     addProfileIfAbsent(profiles, seenProfileKeys, UserProfileRoleDto.builder()
                             .role("PROGRAMME_COORDINATOR")
                             .roleCode("PROGRAMME_COORDINATOR")
                             .title("Programme Coordinator")
-                            .displayName(pBatchName != null ? "Programme Coordinator (" + pBatchName + ")" : "Programme Coordinator")
-                            .description("Programme batch target configuration & OBE attainment tracking")
+                            .displayName(sName != null ? "Programme Coordinator (" + sName + ")" : "Programme Coordinator")
+                            .description("Programme batch target configuration & OBE attainment tracking" + (sName != null ? " for " + sName : ""))
                             .schoolId(sId)
                             .schoolName(sName)
                             .departmentId(dId)
@@ -842,13 +844,13 @@ public class AuthService {
                             : user.getSchoolId();
                     String sName = resolveSchoolName(sId);
                     boolean isCur = ("PROGRAMME_COORDINATOR".equalsIgnoreCase(activeRole) || "PC".equalsIgnoreCase(activeRole))
-                            && (mProgId == null || activeProgId == null || Objects.equals(activeProgId, mProgId));
+                            && (sId == null || Objects.equals(activeSchoolId, sId));
                     addProfileIfAbsent(profiles, seenProfileKeys, UserProfileRoleDto.builder()
                             .role("PROGRAMME_COORDINATOR")
                             .roleCode("PROGRAMME_COORDINATOR")
                             .title("Programme Coordinator")
-                            .displayName(mProgName != null ? "Programme Coordinator (" + mProgName + ")" : "Programme Coordinator")
-                            .description("Programme batch target configuration & OBE attainment tracking")
+                            .displayName(sName != null ? "Programme Coordinator (" + sName + ")" : "Programme Coordinator")
+                            .description("Programme batch target configuration & OBE attainment tracking" + (sName != null ? " for " + sName : ""))
                             .schoolId(sId)
                             .schoolName(sName)
                             .departmentId(dId)
@@ -875,13 +877,13 @@ public class AuthService {
                 }
                 String sName = resolveSchoolName(sId);
                 boolean isCur = ("PROGRAMME_COORDINATOR".equalsIgnoreCase(activeRole) || "PC".equalsIgnoreCase(activeRole))
-                        && (mProgId == null || activeProgId == null || Objects.equals(activeProgId, mProgId));
+                        && (sId == null || Objects.equals(activeSchoolId, sId));
                 addProfileIfAbsent(profiles, seenProfileKeys, UserProfileRoleDto.builder()
                         .role("PROGRAMME_COORDINATOR")
                         .roleCode("PROGRAMME_COORDINATOR")
                         .title("Programme Coordinator")
-                        .displayName(mProgName != null ? "Programme Coordinator (" + mProgName + ")" : "Programme Coordinator")
-                        .description("Programme batch target configuration & OBE attainment tracking")
+                        .displayName(sName != null ? "Programme Coordinator (" + sName + ")" : "Programme Coordinator")
+                        .description("Programme batch target configuration & OBE attainment tracking" + (sName != null ? " for " + sName : ""))
                         .schoolId(sId)
                         .schoolName(sName)
                         .departmentId(dId)
@@ -980,7 +982,8 @@ public class AuthService {
         final boolean isSchoolWide = isInstitutionWide
                 || "DIRECTOR".equalsIgnoreCase(finalTargetRole)
                 || "SCHOOL_PROGRAMME_COORDINATOR".equalsIgnoreCase(finalTargetRole)
-                || "HOD".equalsIgnoreCase(finalTargetRole);
+                || "HOD".equalsIgnoreCase(finalTargetRole)
+                || "PROGRAMME_COORDINATOR".equalsIgnoreCase(finalTargetRole);
 
         UserProfileRoleDto matchedProfile = profiles.stream()
                 .filter(p -> p.getRole() != null && p.getRole().equalsIgnoreCase(finalTargetRole))
@@ -1051,12 +1054,14 @@ public class AuthService {
         if (candidate == null || candidate.getRole() == null) {
             return;
         }
-        boolean isHodRole = "HOD".equalsIgnoreCase(candidate.getRole());
+        boolean isConsolidatedSchoolRole = "HOD".equalsIgnoreCase(candidate.getRole())
+                || "PROGRAMME_COORDINATOR".equalsIgnoreCase(candidate.getRole())
+                || "PC".equalsIgnoreCase(candidate.getRole());
         String key = String.join("|",
                 candidate.getRole().toUpperCase(),
                 candidate.getSchoolId() != null ? candidate.getSchoolId() : "",
-                (!isHodRole && candidate.getDepartmentId() != null) ? candidate.getDepartmentId() : "",
-                (!isHodRole && candidate.getMasterProgrammeId() != null) ? candidate.getMasterProgrammeId() : ""
+                (!isConsolidatedSchoolRole && candidate.getDepartmentId() != null) ? candidate.getDepartmentId() : "",
+                (!isConsolidatedSchoolRole && candidate.getMasterProgrammeId() != null) ? candidate.getMasterProgrammeId() : ""
         );
         if (seenKeys.add(key)) {
             profiles.add(candidate);

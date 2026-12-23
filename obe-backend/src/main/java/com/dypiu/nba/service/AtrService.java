@@ -76,12 +76,6 @@ public class AtrService {
             return;
         }
         if (scope.isProgrammeCoordinator()) {
-            if (scope.hasDepartmentScope()) {
-                String requiredDeptId = scope.getDepartmentId();
-                if (departmentId != null && !departmentId.equals(requiredDeptId)) {
-                    throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Access denied: Resource is outside your assigned department scope.");
-                }
-            }
             return;
         }
         if (scope.isDirector()) {
@@ -100,8 +94,10 @@ public class AtrService {
         if (masterProgrammeId == null || masterProgrammeId.isBlank()) return;
 
         if (scope.isProgrammeCoordinator()) {
+            boolean matchesAuthorized = currentUserScopeService != null
+                    && currentUserScopeService.isProgrammeCoordinatorAuthorizedForProgramme(scope, masterProgrammeId);
             String requiredProgId = scope.getMasterProgrammeId();
-            boolean matchesDirectProg = (requiredProgId != null && masterProgrammeId.equals(requiredProgId));
+            boolean matchesDirectProg = matchesAuthorized || (requiredProgId != null && masterProgrammeId.equals(requiredProgId));
             boolean matchesBatchProg = false;
             if (!matchesDirectProg && scope.getEmail() != null && !scope.getEmail().isBlank()) {
                 List<ProgrammeBatch> batches = programmeBatchRepository.findByCoordinatorEmailIgnoreCase(scope.getEmail().trim());

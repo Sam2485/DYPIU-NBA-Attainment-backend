@@ -984,6 +984,10 @@ public class ApprovalService {
                 && Objects.equals(batch.getMasterProgrammeId(), scope.getMasterProgrammeId())) {
             return true;
         }
+        if (currentUserScopeService != null && batch.getMasterProgrammeId() != null
+                && currentUserScopeService.isProgrammeCoordinatorAuthorizedForProgramme(scope, batch.getMasterProgrammeId())) {
+            return true;
+        }
         return prog != null && matchesIdentity(prog.getCoordinatorEmail(), scope);
     }
 
@@ -1299,6 +1303,14 @@ public class ApprovalService {
                         || a.getType() == ApprovalType.CO_DEFINITION
                         || a.getType() == ApprovalType.CO_TARGETS
                         || a.getType() == ApprovalType.COURSE_ATR)
+                .filter(a -> !"DRAFT".equalsIgnoreCase(normalizeCanonicalApprovalStatus(a.getStatus())))
+                .collect(java.util.stream.Collectors.toMap(
+                        a -> normalizeCanonicalApprovalType(a.getType()),
+                        java.util.function.Function.identity(),
+                        (a, b) -> LATEST_APPROVAL_COMPARATOR.compare(a, b) >= 0 ? a : b,
+                        LinkedHashMap::new
+                ))
+                .values().stream()
                 .toList();
 
         List<ApprovalItemDto> items = requests.stream().map(req -> {
