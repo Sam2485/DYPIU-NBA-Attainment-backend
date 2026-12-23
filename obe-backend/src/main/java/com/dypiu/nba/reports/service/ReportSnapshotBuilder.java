@@ -487,28 +487,13 @@ public class ReportSnapshotBuilder {
             List<PoCompetency> comps = poCompetencyRepository.findByPoIdOrderByCodeAsc(po.getId());
             comps.sort(Comparator.comparing(PoCompetency::getCode, (a, b) -> extractNumber(a) - extractNumber(b)));
 
-            Object kwObj = findStoreValueNormalized(poKwStore, po.getCode());
-            List<?> kwList = (kwObj instanceof List<?>) ? (List<?>) kwObj : Collections.emptyList();
-
             List<CourseAttainmentSnapshot.CompetencyDetailRow> compRows = new ArrayList<>();
             for (int i = 0; i < comps.size(); i++) {
                 PoCompetency comp = comps.get(i);
                 Map<String, String> coKeywords = new LinkedHashMap<>();
                 Map<String, String> coMappings = new LinkedHashMap<>();
 
-                Map<?, ?> kwEntry = findCompetencyKeywordEntry(kwList, comp.getCode(), i);
-
-                if (kwEntry != null && kwEntry.get("keywords") instanceof Map<?, ?> kmap) {
-                    kmap.forEach((k, v) -> {
-                        if (k != null && v != null) {
-                            String sVal = v.toString().trim();
-                            if (!sVal.isEmpty()) {
-                                coKeywords.put(k.toString(), sVal);
-                                coMappings.put(k.toString(), "Y");
-                            }
-                        }
-                    });
-                }
+                populateCoKeywordsForCompetency(poKwStore, po.getCode(), comp.getCode(), i, coKeywords, coMappings);
 
                 compRows.add(CourseAttainmentSnapshot.CompetencyDetailRow.builder()
                         .competencyCode(comp.getCode())
@@ -550,28 +535,13 @@ public class ReportSnapshotBuilder {
             List<PsoCompetency> comps = psoCompetencyRepository.findByPsoIdOrderByCodeAsc(pso.getId());
             comps.sort(Comparator.comparing(PsoCompetency::getCode, (a, b) -> extractNumber(a) - extractNumber(b)));
 
-            Object kwObj = findStoreValueNormalized(psoKwStore, pso.getCode());
-            List<?> kwList = (kwObj instanceof List<?>) ? (List<?>) kwObj : Collections.emptyList();
-
             List<CourseAttainmentSnapshot.CompetencyDetailRow> compRows = new ArrayList<>();
             for (int i = 0; i < comps.size(); i++) {
                 PsoCompetency comp = comps.get(i);
                 Map<String, String> coKeywords = new LinkedHashMap<>();
                 Map<String, String> coMappings = new LinkedHashMap<>();
 
-                Map<?, ?> kwEntry = findCompetencyKeywordEntry(kwList, comp.getCode(), i);
-
-                if (kwEntry != null && kwEntry.get("keywords") instanceof Map<?, ?> kmap) {
-                    kmap.forEach((k, v) -> {
-                        if (k != null && v != null) {
-                            String sVal = v.toString().trim();
-                            if (!sVal.isEmpty()) {
-                                coKeywords.put(k.toString(), sVal);
-                                coMappings.put(k.toString(), "Y");
-                            }
-                        }
-                    });
-                }
+                populateCoKeywordsForCompetency(psoKwStore, pso.getCode(), comp.getCode(), i, coKeywords, coMappings);
 
                 compRows.add(CourseAttainmentSnapshot.CompetencyDetailRow.builder()
                         .competencyCode(comp.getCode())
@@ -974,6 +944,91 @@ public class ReportSnapshotBuilder {
             return m;
         }
         return null;
+    }
+
+    /**
+     * Extracts CO -> keyword string (and "Y" mapping flag) for a single PO/PSO competency.
+     * Supports BOTH:
+     * 1. Current canonical format written by COMappingMatrix.jsx and CourseMappingExcelImportService:
+     *    { "CO1": { "PO1": [ ["kw1", "kw2"], ["kw3"], [] ] }, "CO2": { ... } }
+     * 2. Legacy format:
+     *    { "PO1": [ { "competencyCode": "C1", "keywords": { "CO1": "kw1" } } ] }
+     */
+    private void populateCoKeywordsForCompetency(
+            Map<String, Object> kwStore,
+            String outcomeCode,
+            String compCode,
+            int compIndex,
+            Map<String, String> coKeywords,
+            Map<String, String> coMappings) {
+
+        if (kwStore == null || kwStore.isEmpty() || outcomeCode == null || outcomeCode.isBlank()) {
+            return;
+        }
+
+        // Format 1 (canonical): outer key is CO code, inner key is PO/PSO code, value is List<List<String>>
+        for (Map.Entry<String, Object> coEntry : kwStore.entrySet()) {
+            String coKey = coEntry.getKey();
+            if (coKey == null || coKey.isBlank() || !(coEntry.getValue() instanceof Map<?, ?> outcomeMap)) {
+                continue;
+            }
+            Object outcomeVal = findMapValueNormalized(outcomeMap, outcomeCode);
+            if (!(outcomeVal instanceof List<?> compKwGroups)) {
+                continue;
+            }
+            if (compIndex >= 0 && compIndex < compKwGroups.size()) {
+                String kwText = formatKeywordValue(compKwGroups.get(compIndex));
+                if (!kwText.isEmpty()) {
+                    coKeywords.put(coKey, kwText);
+                    coMappings.put(coKey, "Y");
+                }
+            }
+        }
+
+        // Format 2 (legacy): outer key is PO/PSO code, value is List<Map{"competencyCode"/"code", "keywords": Map<CO, val>}>
+        if (coKeywords.isEmpty()) {
+            Object kwObj = findStoreValueNormalized(kwStore, outcomeCode);
+            if (kwObj instanceof List<?> kwList) {
+                Map<?, ?> kwEntry = findCompetencyKeywordEntry(kwList, compCode, compIndex);
+                if (kwEntry != null && kwEntry.get("keywords") instanceof Map<?, ?> kmap) {
+                    kmap.forEach((k, v) -> {
+                        if (k != null && v != null) {
+                            String kwText = formatKeywordValue(v);
+                            if (!kwText.isEmpty()) {
+                                coKeywords.put(k.toString(), kwText);
+                                coMappings.put(k.toString(), "Y");
+                            }
+                        }
+                    });
+                }
+            }
+        }
+    }
+
+    private Object findMapValueNormalized(Map<?, ?> map, String code) {
+        if (map == null || map.isEmpty() || code == null) return null;
+        if (map.containsKey(code)) return map.get(code);
+        String normCode = code.replaceAll("[^a-zA-Z0-9]", "").toLowerCase();
+        for (Map.Entry<?, ?> entry : map.entrySet()) {
+            if (entry.getKey() != null && entry.getKey().toString().replaceAll("[^a-zA-Z0-9]", "").toLowerCase().equals(normCode)) {
+                return entry.getValue();
+            }
+        }
+        return null;
+    }
+
+    private String formatKeywordValue(Object rawVal) {
+        if (rawVal == null) return "";
+        if (rawVal instanceof List<?> list) {
+            return list.stream()
+                    .filter(Objects::nonNull)
+                    .map(Object::toString)
+                    .map(String::trim)
+                    .filter(s -> !s.isEmpty())
+                    .distinct()
+                    .collect(Collectors.joining(", "));
+        }
+        return rawVal.toString().trim();
     }
 
     private int extractNumber(String code) {
