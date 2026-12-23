@@ -374,4 +374,96 @@ public class CurrentUserScopeService {
         return getAuthorizedHodDepartmentIds(scope).stream()
                 .anyMatch(d -> targetDeptId.equalsIgnoreCase(d));
     }
+
+    /**
+     * Returns all masterProgrammeIds the Programme Coordinator is authorized to access
+     * within their active school scope.
+     */
+    public List<String> getAuthorizedProgrammeIds(CurrentUserScope scope) {
+        if (scope == null || !scope.isProgrammeCoordinator()) {
+            return Collections.emptyList();
+        }
+        Set<String> candidateProgIds = new LinkedHashSet<>();
+        if (scope.getMasterProgrammeId() != null && !scope.getMasterProgrammeId().isBlank()) {
+            candidateProgIds.add(scope.getMasterProgrammeId().trim());
+        }
+        if (userOrganizationalAssignmentRepository != null && scope.getUserId() != null) {
+            List<com.dypiu.nba.entity.UserOrganizationalAssignment> assignments =
+                    userOrganizationalAssignmentRepository.findByUserIdAndIsActiveTrue(scope.getUserId());
+            if (assignments != null) {
+                for (com.dypiu.nba.entity.UserOrganizationalAssignment a : assignments) {
+                    if (a.getRole() != null
+                            && ("PROGRAMME_COORDINATOR".equalsIgnoreCase(a.getRole().trim())
+                            || "PC".equalsIgnoreCase(a.getRole().trim()))
+                            && a.getMasterProgrammeId() != null && !a.getMasterProgrammeId().isBlank()) {
+                        candidateProgIds.add(a.getMasterProgrammeId().trim());
+                    }
+                }
+            }
+        }
+        if (programmeBatchRepository != null) {
+            if (scope.getEmail() != null && !scope.getEmail().isBlank()) {
+                List<com.dypiu.nba.entity.ProgrammeBatch> batches =
+                        programmeBatchRepository.findByCoordinatorEmailIgnoreCaseAndDeletedAtIsNull(scope.getEmail().trim());
+                if (batches != null) {
+                    for (com.dypiu.nba.entity.ProgrammeBatch b : batches) {
+                        if (b.getMasterProgrammeId() != null && !b.getMasterProgrammeId().isBlank()) {
+                            candidateProgIds.add(b.getMasterProgrammeId().trim());
+                        }
+                    }
+                }
+            }
+            if (scope.getUserId() != null) {
+                List<com.dypiu.nba.entity.ProgrammeBatch> batches =
+                        programmeBatchRepository.findByCoordinatorIdAndDeletedAtIsNull(scope.getUserId());
+                if (batches != null) {
+                    for (com.dypiu.nba.entity.ProgrammeBatch b : batches) {
+                        if (b.getMasterProgrammeId() != null && !b.getMasterProgrammeId().isBlank()) {
+                            candidateProgIds.add(b.getMasterProgrammeId().trim());
+                        }
+                    }
+                }
+            }
+        }
+        if (masterProgrammeRepository != null && scope.getEmail() != null && !scope.getEmail().isBlank()) {
+            List<com.dypiu.nba.entity.MasterProgramme> progs = masterProgrammeRepository.findByDeletedAtIsNull();
+            if (progs != null) {
+                for (com.dypiu.nba.entity.MasterProgramme p : progs) {
+                    if (p.getCoordinatorEmail() != null
+                            && p.getCoordinatorEmail().trim().equalsIgnoreCase(scope.getEmail().trim())
+                            && p.getId() != null && !p.getId().isBlank()) {
+                        candidateProgIds.add(p.getId().trim());
+                    }
+                }
+            }
+        }
+        if (!scope.hasSchoolScope() || masterProgrammeRepository == null || departmentRepository == null || candidateProgIds.isEmpty()) {
+            return new ArrayList<>(candidateProgIds);
+        }
+        String activeSchoolId = scope.getSchoolId().trim();
+        List<String> scopedProgIds = new ArrayList<>();
+        for (String progId : candidateProgIds) {
+            com.dypiu.nba.entity.MasterProgramme prog = masterProgrammeRepository.findById(progId).orElse(null);
+            if (prog != null && prog.getDepartmentId() != null) {
+                com.dypiu.nba.entity.Department dept = departmentRepository.findById(prog.getDepartmentId()).orElse(null);
+                if (dept != null && dept.getSchoolId() != null && activeSchoolId.equalsIgnoreCase(dept.getSchoolId().trim())) {
+                    scopedProgIds.add(progId);
+                }
+            }
+        }
+        return scopedProgIds;
+    }
+
+    /**
+     * Checks whether a Programme Coordinator scope is authorized for the given masterProgrammeId
+     * strictly within their active school scope.
+     */
+    public boolean isProgrammeCoordinatorAuthorizedForProgramme(CurrentUserScope scope, String masterProgrammeId) {
+        if (scope == null || !scope.isProgrammeCoordinator() || masterProgrammeId == null || masterProgrammeId.isBlank()) {
+            return false;
+        }
+        String targetProgId = masterProgrammeId.trim();
+        return getAuthorizedProgrammeIds(scope).stream()
+                .anyMatch(p -> targetProgId.equalsIgnoreCase(p));
+    }
 }

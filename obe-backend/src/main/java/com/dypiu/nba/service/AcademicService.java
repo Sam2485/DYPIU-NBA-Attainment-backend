@@ -109,12 +109,6 @@ public class AcademicService {
             }
         }
         if (scope.isProgrammeCoordinator()) {
-            if (scope.hasDepartmentScope()) {
-                String requiredDeptId = scope.getDepartmentId();
-                if (departmentId != null && !departmentId.equals(requiredDeptId)) {
-                    throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Access denied: Resource is outside your assigned department scope.");
-                }
-            }
             return;
         }
         if (scope.isDirector() || scope.isSchoolProgrammeCoordinator()) {
@@ -133,6 +127,9 @@ public class AcademicService {
         if (masterProgrammeId == null || masterProgrammeId.isBlank()) return;
 
         if (scope.isProgrammeCoordinator()) {
+            if (currentUserScopeService != null && currentUserScopeService.isProgrammeCoordinatorAuthorizedForProgramme(scope, masterProgrammeId)) {
+                return;
+            }
             String requiredProgId = scope.getMasterProgrammeId();
             boolean matchesDirectProg = (requiredProgId != null && masterProgrammeId.equals(requiredProgId));
             boolean matchesBatchProg = false;
@@ -2148,7 +2145,10 @@ public class AcademicService {
             return getProgrammesByDepartment(scope.getRequiredDepartmentId());
         }
         if (scope != null && scope.isProgrammeCoordinator()) {
-            Set<String> progIds = new LinkedHashSet<>();
+            List<String> authorizedProgIds = currentUserScopeService != null
+                    ? currentUserScopeService.getAuthorizedProgrammeIds(scope)
+                    : Collections.emptyList();
+            Set<String> progIds = new LinkedHashSet<>(authorizedProgIds);
             if (scope.getEmail() != null && !scope.getEmail().isBlank()) {
                 List<ProgrammeBatch> batches = programmeBatchRepository.findByCoordinatorEmailIgnoreCase(scope.getEmail().trim());
                 if (batches != null) {
